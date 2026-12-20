@@ -44,6 +44,7 @@ BUNDLE_ROOT = SCRIPT_DIR.parent
 DEFAULT_WORKSPACE = BUNDLE_ROOT.parent
 
 sys.path.insert(0, str(BUNDLE_ROOT / "eval"))
+sys.path.insert(0, str(SCRIPT_DIR))
 from wire_format import format_tool_call, has_6gram_overlap, has_valid_tool_xml  # noqa: E402
 from aifly_15_tools import (  # noqa: E402
     BoardManualIndex,
@@ -52,6 +53,7 @@ from aifly_15_tools import (  # noqa: E402
     SYSTEM_PERSONA_NEUTRAL_EN,
     SYSTEM_PERSONA_NEUTRAL_ZH,
 )
+from aifly_v21_app_generators import build_aifly_identity, build_code_aifly_apps  # noqa: E402
 
 LOCAL_PATH_RE = re.compile(r"/Users/[A-Za-z0-9._-]+")
 SECRET_RE = re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}|\bsk-[A-Za-z0-9]{20,}|\bhf_[A-Za-z0-9]{20,}|\bAKIA[0-9A-Z]{16}\b|BEGIN (?:RSA |EC |OPENSSH |)PRIVATE KEY")
@@ -68,17 +70,10 @@ def cleanse_system_prompt(text: str, use_neutral: bool = False) -> str:
     is_zh = bool(re.search(r"[\u4e00-\u9fff]", text))
     if use_neutral:
         return SYSTEM_PERSONA_NEUTRAL_ZH if is_zh else SYSTEM_PERSONA_NEUTRAL_EN
-    out = text
-    out = re.sub(
-        r"10\.4\s*TOPS\s+SVP_NNN\s+NPU",
-        "Hi3403V100 双核 NPU 总计 10.4 TOPS（DPICO SVP_NNN 5.6 TOPS + DLite NNN 4.8 TOPS）"
-        if is_zh
-        else "dual-core NPU totaling 10.4 TOPS@INT8 (DPICO SVP_NNN 5.6 TOPS + DLite NNN 4.8 TOPS)",
-        out,
-        flags=re.I,
-    )
-    out = re.sub(r"10\.4\s*TOPS\s+SVP_NNN", "10.4 TOPS (DPICO 5.6T + DLite 4.8T)", out, flags=re.I)
-    out = LOCAL_PATH_RE.sub("/opt/workspace", out)
+    # Upgrade standard OrangePi-AIfly-1B persona to AIFLY助手 dual-core persona
+    if "OrangePi-AIfly-1B" in text or "10.4 TOPS" in text or "SVP_NNN" in text:
+        return SYSTEM_PERSONA_DUALCORE_ZH if is_zh else SYSTEM_PERSONA_DUALCORE_EN
+    out = LOCAL_PATH_RE.sub("/opt/workspace", text)
     return out
 
 
@@ -672,14 +667,19 @@ def main() -> None:
             selected.append(cr)
             group_counts[bkt] += 1
 
-    # Add board_docs_agent (700) & dualcore_dlite (450)
+    # Add board_docs_agent (700), dualcore_dlite (441), aifly_identity (~80), and code_aifly_apps (~450 compiler-verified!)
     bd_recs, bd_stats = build_board_docs_agent_v2(manual, manual_idx, neg15_pool, blocklist, rng)
     dc_recs = build_dualcore_concise(blocklist, rng)
+    id_recs = build_aifly_identity(blocklist, rng)
+    inc_dirs = [BUNDLE_ROOT / "eval/include", BUNDLE_ROOT / "eval/svp_include"]
+    app_recs, app_meta = build_code_aifly_apps(inc_dirs, blocklist, rng)
 
     group_counts["board_docs_agent"] = len(bd_recs)
     group_counts["dualcore_dlite"] = len(dc_recs)
+    group_counts["aifly_identity"] = len(id_recs)
+    group_counts["code_aifly_apps"] = len(app_recs)
 
-    all_train = selected + bd_recs + dc_recs
+    all_train = selected + bd_recs + dc_recs + id_recs + app_recs
     rng.shuffle(all_train)
 
     # Build cleansed sft_v2_val.jsonl from sft_val.jsonl
@@ -759,6 +759,7 @@ def main() -> None:
         "tool_set_counts": dict(tool_set_counts),
         "neutral_sys_convs": neutral_sys_cnt,
         "board_docs_breakdown": bd_stats,
+        "code_aifly_apps_compiler_audit": app_meta,
         "legacy_conflict_dropped": conflict_dropped,
         "leak_dropped": leak_dropped,
         "zero_leakage_recheck_hits": leak_hits,

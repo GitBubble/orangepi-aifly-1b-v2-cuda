@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # End-to-End 24 GB CUDA Training & Dual-Gate Verification Runner for ModelScope Notebook
 # Target image: ubuntu22.04-cuda13.0.3-py312-torch2.13.0-1.40.1 (single 24 GB NVIDIA GPU)
-# Pipeline: Download v2.0-data -> Stage-1 Full-Param CPT -> 30-Probe Cloze -> Stage-2 KL-SFT + Merge -> Gate A (97) -> Gate B (12) -> SUMMARY.md
+# Pipeline: Download v2.1-data -> Stage-1 Full-Param CPT -> 30-Probe Cloze -> Stage-2 KL-SFT + Merge -> Gate A (97) -> Gate B (12) -> Gate C (10) -> SUMMARY.md
 set -euo pipefail
 
 REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,7 +15,7 @@ CPT_OUT="${CKPT_DIR}/orangepi_aifly_1b_v2_cpt_bf16"
 SFT_OUT="${CKPT_DIR}/orangepi_aifly_1b_v2_sft_bf16"
 
 GITHUB_REPO="${GITHUB_REPO:-GitBubble/orangepi-aifly-1b-v2-cuda}"
-RELEASE_TAG="${RELEASE_TAG:-v2.0-data}"
+RELEASE_TAG="${RELEASE_TAG:-v2.1-data}"
 TARBALL_NAME="aifly_v2_datasets.tar.gz"
 MODEL_ID="${MODEL_ID:-OpenBMB/MiniCPM5-1B}"
 
@@ -150,7 +150,7 @@ if [ ! -f "${LOG_DIR}/stage2_v2_report.json" ]; then
 fi
 
 if [ ! -f "${LOG_DIR}/stage2_v2_dualcore_report.json" ]; then
-    log "Step 6b/7: Running Gate B (12-Case Disjoint Dual-Core + board_docs Eval)..."
+    log "Step 6b/8: Running Gate B (12-Case Disjoint Dual-Core + board_docs Eval)..."
     python3 -u "${REPO_DIR}/eval/eval_dualcore_v2.py" \
         --model "${SFT_OUT}" \
         --manual-json "${REPO_DIR}/data/aifly_user_manual_sections.json" \
@@ -159,8 +159,17 @@ if [ ! -f "${LOG_DIR}/stage2_v2_dualcore_report.json" ]; then
         2>&1 | tee "${LOG_DIR}/gate_b_eval.log"
 fi
 
-# 7. Write SUMMARY.md and optionally upload checkpoint
-log "Step 7/7: Generating ${WORK_DIR}/SUMMARY.md..."
+if [ ! -f "${LOG_DIR}/gate_c_apps_report.json" ]; then
+    log "Step 7/8: Running Gate C (10-Case Compiler-Verified AIfly-Code-App-10 + AIFLY助手 Identity Eval)..."
+    python3 -u "${REPO_DIR}/eval/eval_aifly_apps_10.py" \
+        --model "${SFT_OUT}" \
+        --train-jsonl "${DATA_DIR}/sft_v2_train.jsonl" \
+        --out "${LOG_DIR}/gate_c_apps_report.json" \
+        2>&1 | tee "${LOG_DIR}/gate_c_eval.log"
+fi
+
+# 8. Write SUMMARY.md and optionally upload checkpoint
+log "Step 8/8: Generating ${WORK_DIR}/SUMMARY.md..."
 python3 - <<PY
 import json
 from pathlib import Path
@@ -177,6 +186,7 @@ cloze = load("cpt_cloze_report.json")
 sft = load("sft_v2_metrics.json")
 ga = load("stage2_v2_report.json")
 gb = load("stage2_v2_dualcore_report.json")
+gc_rep = load("gate_c_apps_report.json")
 
 lines = [
     "# OrangePi-AIfly-1B v2 (24 GB CUDA) Run Summary",
@@ -202,6 +212,9 @@ lines = [
     f"- **Overall**: **`{gb.get('summary', {}).get('overall_passed')}/{gb.get('summary', {}).get('overall_total')}`**",
     f"- Raw (`--no-tools`): `{gb.get('summary', {}).get('raw_passed')}/{gb.get('summary', {}).get('raw_total')}` | Anti-halluc hits: `{gb.get('summary', {}).get('total_anti_halluc_hits')}`",
     f"- Agent (`15 tools + board_docs`): pos `{gb.get('summary', {}).get('agent_pos_passed')}/{gb.get('summary', {}).get('agent_pos_total')}` | neg `{gb.get('summary', {}).get('agent_neg_passed')}/{gb.get('summary', {}).get('agent_neg_total')}` (false triggers: `{gb.get('summary', {}).get('neg_false_triggers')}`)",
+    "",
+    "## Gate C: 10-Case Compiler-Verified `AIfly-Code-App-10` + `AIFLY助手` Identity",
+    f"- **Overall**: **`{gc_rep.get('summary', {}).get('overall_passed')}/{gc_rep.get('summary', {}).get('overall_total')}`** | Compiler Syntax Pass: `{gc_rep.get('summary', {}).get('syntax_passed')}/{gc_rep.get('summary', {}).get('syntax_checked')}` | Identity (`AIFLY助手`): `{gc_rep.get('summary', {}).get('identity_passed')}`",
     "",
     f"Final merged BF16 checkpoint: `${SFT_OUT}`",
 ]
