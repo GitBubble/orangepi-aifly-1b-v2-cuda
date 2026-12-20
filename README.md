@@ -13,7 +13,7 @@ nohup bash run_modelscope.sh > /mnt/workspace/aifly_v2_run.log 2>&1 & tail -f /m
 ```
 
 ## Pipeline Architecture
-1. **Stage-1 Full-Parameter BF16 CPT** (`train/train_cpt_v2_cuda.py`): Auto-downloads stock `OpenBMB/MiniCPM5-1B`, trains 1 epoch over `cpt_v2_train.jsonl` (26.5M chars, chunked linear CE `chunk=512`, native BF16 SDPA, gradient checkpointing, auto-resume every 50 steps).
+1. **Stage-1 Full-Parameter BF16 CPT** (`train/train_cpt_v2_cuda.py`): Auto-downloads stock `OpenBMB/MiniCPM5-1B`, trains 1 epoch over `cpt_v2_train.jsonl` (33.56M chars, 12,084 docs covering Dual-Core DPICO+DLite v1.3.1, Hi3403 IVE, VENC/VDEC/H.264/H.265/JPEG, MPP VI/VPSS/VGS/GDC/TDE, and ISP/3A/WDR/3DNR/PQ/MIPI_RX/Sensor; chunked linear CE `chunk=512`, native BF16 SDPA, gradient checkpointing, auto-resume every 50 steps).
 2. **30-Probe Zero-Shot Cloze Eval** (`eval/eval_cpt_cloze.py`): Quantifies dual-core fact acquisition (`IMOD` vs `PICO`, `/dev/xiaoyaozi0` vs `/dev/svp_npu`, `4.8T` vs `5.6T`, `ot_npu_66_compat.ko`, `ENABLE_SVP_ACCELERATE`, etc.) before SFT.
 3. **Stage-2 KL-Anchored LoRA SFT + FP32-Verified Merge** (`train/train_sft_v2_cuda.py`): 2 epochs over `sft_v2_train.jsonl` (10,491 balanced convs, zero-extra-VRAM teacher toggle, `lambda_kl=0.08` on anchor batches, `0.0` on `board_docs_agent`/`dualcore_dlite`), exporting verified BF16 safetensors (`fp32_full_top1_match == True`).
 4. **Dual Verification Gates**:

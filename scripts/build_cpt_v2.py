@@ -61,6 +61,30 @@ COVERAGE_TERMS = [
     ("ENABLE_SVP_ACCELERATE", re.compile(r"ENABLE_SVP_ACCELERATE")),
 ]
 
+MEDIA_ISP_TERMS = [
+    ("ss_mpi_ive", re.compile(r"ss_mpi_ive", re.I)),
+    ("IVE", re.compile(r"\bIVE\b")),
+    ("ss_mpi_venc", re.compile(r"ss_mpi_venc", re.I)),
+    ("VENC", re.compile(r"\bVENC\b")),
+    ("ss_mpi_vdec", re.compile(r"ss_mpi_vdec", re.I)),
+    ("VDEC", re.compile(r"\bVDEC\b")),
+    ("H.264", re.compile(r"H\.?264", re.I)),
+    ("H.265", re.compile(r"H\.?265|HEVC", re.I)),
+    ("JPEGE/D", re.compile(r"\bJPEGE\b|\bJPEGD\b|\bJPEG\b")),
+    ("VPSS", re.compile(r"\bVPSS\b")),
+    ("VGS", re.compile(r"\bVGS\b")),
+    ("TDE", re.compile(r"\bTDE\b")),
+    ("GDC", re.compile(r"\bGDC\b")),
+    ("ss_mpi_isp", re.compile(r"ss_mpi_isp", re.I)),
+    ("ISP", re.compile(r"\bISP\b")),
+    ("3A/AE/AWB", re.compile(r"\b3A\b|\bAE\b|\bAWB\b")),
+    ("WDR/HDR", re.compile(r"\bWDR\b|\bHDR\b")),
+    ("3DNR/NRX", re.compile(r"3DNR|\bNRX\b", re.I)),
+    ("PQ", re.compile(r"\bPQ\b")),
+    ("MIPI_RX", re.compile(r"mipi_rx", re.I)),
+    ("Sensor", re.compile(r"\bSensor\b", re.I)),
+]
+
 
 def load_blocklist(path: Path) -> Set[str]:
     return set(json.loads(path.read_text(encoding="utf-8"))["sixgrams"])
@@ -514,12 +538,15 @@ def main() -> None:
         for line in f:
             r = json.loads(line)
             txt = r["text"]
-            # Drop stale pre-v1.3 aifly-desktop-vo docs (we replace with fresh v1.3.1!)
-            # and any record mentioning libaifly_vo_guard or banned patterns
+            # Only drop stale pre-v1.3 root README/TEST_REPORT or libaifly_vo_guard docs;
+            # NEVER drop any IVE / VENC / VDEC / MPP / ISP / model docs from cpt_train.jsonl!
+            first_line = txt.strip().splitlines()[0] if txt.strip() else ""
             if "libaifly_vo_guard" in txt:
                 dropped_stale += 1
                 continue
-            if r.get("source") == "aifly_desktop_vo" and any(k in txt for k in ("TEST_REPORT", "README.md", "vo_guard")):
+            if r.get("source") == "aifly_desktop_vo" and any(
+                k in first_line for k in ("aifly-desktop-vo/README.md", "examples/modelzoo/README.md", "TEST_REPORT.md", "vo_guard")
+            ):
                 dropped_stale += 1
                 continue
             try_add(train_docs, txt, r.get("domain", "domain"), r.get("source", "cpt_base"))
@@ -566,6 +593,62 @@ def main() -> None:
         else:
             for _ in range(4):
                 try_add(train_docs, ch, "domain", "hi3403_dualcore_v2")
+
+    # 2B. Core Hi3403 Official IVE, Video Codec (VENC/VDEC/H.264/H.265/JPEG), MPP (VI/VPSS/VGS/GDC/TDE), and ISP/PQ/Sensor Docs
+    hi_media_isp_specs: List[Tuple[str, str, int]] = [
+        # --- IVE (EN + ZH) ---
+        ("hi3403_ive", "docs/en/api-reference/SVP/IVE API Reference/IVE API Reference 1-2.md", 220_000),
+        ("hi3403_ive", "docs/zh-CN/api-reference/SVP/IVE API 参考/IVE API 参考（1--2）.md", 220_000),
+        ("hi3403_ive", "docs/en/api-reference/SVP/IVE API Reference/IVE API Reference 3-6.md", 140_000),
+        ("hi3403_ive", "docs/zh-CN/api-reference/SVP/IVE API 参考/IVE API 参考（3--6）.md", 140_000),
+        # --- Video Codec (VENC / VDEC / H.264 / H.265 / JPEG) + MPP (Overview / VI / VPSS / VGS / GDC / TDE) ---
+        ("hi3403_codec_mpp", "docs/en/api-reference/MPP/MPP Media Processing Software V5.0 Development Reference/01 Overview.md", 50_000),
+        ("hi3403_codec_mpp", "docs/zh-CN/api-reference/MPP/MPP 媒体处理软件V5.0开发参考/01 概述.md", 50_000),
+        ("hi3403_codec_mpp", "docs/en/api-reference/MPP/MPP Media Processing Software V5.0 Development Reference/03 VI.md", 160_000),
+        ("hi3403_codec_mpp", "docs/zh-CN/api-reference/MPP/MPP 媒体处理软件V5.0开发参考/03 视频输入.md", 160_000),
+        ("hi3403_codec_mpp", "docs/en/api-reference/MPP/MPP Media Processing Software V5.0 Development Reference/05 VPSS.md", 180_000),
+        ("hi3403_codec_mpp", "docs/zh-CN/api-reference/MPP/MPP 媒体处理软件V5.0开发参考/05 视频处理子系统.md", 180_000),
+        ("hi3403_codec_mpp", "docs/en/api-reference/MPP/MPP Media Processing Software V5.0 Development Reference/06 VENC 6.1-6.3.md", 240_000),
+        ("hi3403_codec_mpp", "docs/zh-CN/api-reference/MPP/MPP 媒体处理软件V5.0开发参考/06 视频编码（6.1--6.3）.md", 240_000),
+        ("hi3403_codec_mpp", "docs/en/api-reference/MPP/MPP Media Processing Software V5.0 Development Reference/06 VENC 6.4-6.5.md", 160_000),
+        ("hi3403_codec_mpp", "docs/zh-CN/api-reference/MPP/MPP 媒体处理软件V5.0开发参考/06 视频编码（6.4--6.5）.md", 160_000),
+        ("hi3403_codec_mpp", "docs/en/api-reference/MPP/MPP Media Processing Software V5.0 Development Reference/07 VDEC.md", 200_000),
+        ("hi3403_codec_mpp", "docs/zh-CN/api-reference/MPP/MPP 媒体处理软件V5.0开发参考/07 视频解码.md", 200_000),
+        ("hi3403_codec_mpp", "docs/en/api-reference/MPP/MPP Media Processing Software V5.0 Development Reference/10 Video Graphics Subsystem.md", 155_000),
+        ("hi3403_codec_mpp", "docs/zh-CN/api-reference/MPP/MPP 媒体处理软件V5.0开发参考/10 视频图形子系统.md", 155_000),
+        ("hi3403_codec_mpp", "docs/en/api-reference/MPP/MPP Media Processing Software V5.0 Development Reference/11 GDC.md", 145_000),
+        ("hi3403_codec_mpp", "docs/zh-CN/api-reference/MPP/MPP 媒体处理软件V5.0开发参考/11 几何畸变矫正子系统.md", 145_000),
+        ("hi3403_codec_mpp", "docs/en/api-reference/MPP/TDE API Reference/TDE API Reference.md", 140_000),
+        ("hi3403_codec_mpp", "docs/zh-CN/api-reference/MPP/TDE API参考/TDE API参考.md", 140_000),
+        # --- ISP / 3A / WDR / 3DNR / PQTools / Sensor / MIPI_RX (EN + ZH) ---
+        ("hi3403_isp_pq", "docs/en/api-reference/ISP/ISP Development Reference 1-2.md", 220_000),
+        ("hi3403_isp_pq", "docs/zh-CN/api-reference/ISP/ISP 开发参考/ISP 开发参考（1--2）.md", 220_000),
+        ("hi3403_isp_pq", "docs/en/api-reference/ISP/ISP Development Reference 3-5.md", 220_000),
+        ("hi3403_isp_pq", "docs/zh-CN/api-reference/ISP/ISP 开发参考/ISP 开发参考（3--5）.md", 220_000),
+        ("hi3403_isp_pq", "docs/en/api-reference/ISP/ISP Development Reference 6.md", 150_000),
+        ("hi3403_isp_pq", "docs/zh-CN/api-reference/ISP/ISP 开发参考/ISP 开发参考（6）.md", 150_000),
+        ("hi3403_isp_pq", "docs/en/samples/Debugging and Optimization/PQ/ISP Tuning Guide/ISP Tuning Guide.md", 180_000),
+        ("hi3403_isp_pq", "docs/zh-CN/samples/调试调优/PQ/ISP 图像调优指南/ISP 图像调优指南.md", 230_000),
+        ("hi3403_isp_pq", "docs/en/tools/PQTools/PQTools User Guide/PQTools User Guide/PQTools User Guide.md", 140_000),
+        ("hi3403_isp_pq", "docs/zh-CN/tools/PQTools/图像质量调试工具使用指南/图像质量调试工具使用指南.md", 140_000),
+        ("hi3403_isp_pq", "docs/en/samples/Debugging and Optimization/PQ/Sensor Debugging Guide/Sensor Debugging Guide.md", 160_000),
+        ("hi3403_isp_pq", "docs/zh-CN/samples/调试调优/PQ/Sensor 调试指南/Sensor 调试指南.md", 40_000),
+        ("hi3403_isp_pq", "docs/en/api-reference/MPP/MIPI User Guide/MIPI User Guide.md", 140_000),
+        ("hi3403_isp_pq", "docs/zh-CN/api-reference/MPP/MIPI 使用指南/MIPI 使用指南.md", 140_000),
+        ("hi3403_isp_pq", "docs/en/samples/Debugging and Optimization/PQ/Hi3403V100╱Hi3519AV200 3DNR Parameter Configuration Description/Hi3403V100╱Hi3519AV200 3DNR Parameter Configuration Description.md", 85_000),
+        ("hi3403_isp_pq", "docs/zh-CN/samples/调试调优/PQ/SS928V100╱SS927V100 3DNR参数配置说明/SS928V100╱SS927V100 3DNR参数配置说明.md", 50_000),
+    ]
+    for src_tag, rel, max_bytes in hi_media_isp_specs:
+        p = hi_root / rel
+        assert p.is_file(), f"Missing Hi3403 IVE/Codec/ISP doc: {p}"
+        raw = p.read_text(encoding="utf-8", errors="ignore")[:max_bytes]
+        hdr = f"# Source: Hi3403V100-Official-Docs | Domain: {src_tag} | Path: {rel}"
+        chunks = chunk_text(raw, hdr, max_chars=3600)
+        for ci, ch in enumerate(chunks):
+            if ci % 30 == 0:
+                try_add(val_docs, ch, "domain", src_tag)
+            else:
+                try_add(train_docs, ch, "domain", src_tag)
 
     # 3. Upsampled (4x) Fresh aifly-desktop-vo v1.3.1 Primary Code & Docs
     v131_files = [
@@ -638,6 +721,9 @@ def main() -> None:
     banned_hits = Counter()
     local_path_hits = 0
     cov_docs = Counter()
+    cov_hits = Counter()
+    media_docs = Counter()
+    media_hits = Counter()
     total_train_chars = 0
     for d in train_docs:
         t = d["text"]
@@ -650,8 +736,15 @@ def main() -> None:
             if bpat.search(t):
                 banned_hits[bname] += 1
         for cname, cpat in COVERAGE_TERMS:
-            if cpat.search(t):
+            ms = cpat.findall(t)
+            if ms:
                 cov_docs[cname] += 1
+                cov_hits[cname] += len(ms)
+        for mname, mpat in MEDIA_ISP_TERMS:
+            ms = mpat.findall(t)
+            if ms:
+                media_docs[mname] += 1
+                media_hits[mname] += len(ms)
 
     total_val_chars = sum(len(d["text"]) for d in val_docs)
     for d in val_docs:
@@ -677,6 +770,9 @@ def main() -> None:
         "source_docs": dict(src_docs),
         "source_mchars": {k: round(v / 1e6, 2) for k, v in src_chars.items()},
         "coverage_docs": {k: cov_docs.get(k, 0) for k, _ in COVERAGE_TERMS},
+        "coverage_hits": {k: cov_hits.get(k, 0) for k, _ in COVERAGE_TERMS},
+        "media_isp_coverage_docs": {k: media_docs.get(k, 0) for k, _ in MEDIA_ISP_TERMS},
+        "media_isp_coverage_hits": {k: media_hits.get(k, 0) for k, _ in MEDIA_ISP_TERMS},
         "zero_leakage_recheck_hits": leak_hits,
         "banned_claim_hits": sum(banned_hits.values()),
         "banned_claim_breakdown": dict(banned_hits),
