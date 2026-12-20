@@ -491,6 +491,7 @@ def main() -> None:
             continue
 
         weight_frac = B / float(args.eff_batch)
+        model.model.gradient_checkpointing = (int(inp.shape[1]) > 2048)
         set_lora_enabled(model, True)
         h = model.model(input_ids=inp, attention_mask=mask, use_cache=False).last_hidden_state
         cur_h = h[:, :-1, :][valid]
