@@ -1,0 +1,13 @@
+data_v2/
+*.tar.gz
+*.safetensors
+*.pt
+*.bin
+*.om
+*.ko
+*.so
+*.pdf
+__pycache__/
+*.pyc
+eval/_syntax_tmp/
+.DS_Store
