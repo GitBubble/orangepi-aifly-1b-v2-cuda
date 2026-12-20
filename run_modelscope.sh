@@ -25,13 +25,38 @@ export TOKENIZERS_PARALLELISM=false
 
 log() { echo "[$(date '+%F %T')] $*" | tee -a "${LOG_DIR}/pipeline.log"; }
 
-log "=== OrangePi-AIfly-1B v2 CUDA Pipeline (WORK_DIR=${WORK_DIR}) ==="
+log "=== OrangePi-AIfly-1B v2.1 CUDA Pipeline (WORK_DIR=${WORK_DIR}) ==="
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader | tee -a "${LOG_DIR}/pipeline.log" || true
-python3 --version | tee -a "${LOG_DIR}/pipeline.log"
+
+# 0. Auto-detect Python with PyTorch + CUDA (avoids falling back to bare system Python 3.10 without torch)
+PY_BIN=""
+for cand in \
+    "${PYTHON_BIN:-}" \
+    "$(command -v python3 2>/dev/null || true)" \
+    /opt/conda/bin/python \
+    /opt/conda/envs/*/bin/python \
+    /usr/local/bin/python3.12 \
+    /usr/local/bin/python3 \
+    /root/miniconda3/bin/python; do
+    if [ -n "${cand}" ] && [ -x "${cand}" ]; then
+        if "${cand}" -c "import torch; assert torch.cuda.is_available()" >/dev/null 2>&1; then
+            PY_BIN="${cand}"
+            break
+        fi
+    fi
+done
+if [ -z "${PY_BIN}" ]; then
+    PY_BIN="$(command -v python3)"
+    log "WARNING: No CUDA-enabled torch Python auto-detected; using ${PY_BIN}"
+else
+    export PATH="$(dirname "${PY_BIN}"):${PATH}"
+    log "Detected CUDA Python: ${PY_BIN}"
+fi
+"${PY_BIN}" -c "import sys, torch; print('Python:', sys.version.split()[0], '| torch:', torch.__version__, '| cuda:', torch.version.cuda, '| gpu:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'none')" | tee -a "${LOG_DIR}/pipeline.log"
 
 # 1. Install only missing lightweight Python dependencies (NEVER install flash-attn!)
-log "Step 1/7: Checking Python dependencies..."
-python3 - <<'PY'
+log "Step 1/8: Checking Python dependencies..."
+"${PY_BIN}" - <<'PY'
 import importlib, subprocess, sys
 pkgs = [
     ("transformers", "transformers>=4.46.0"),
