@@ -7,8 +7,12 @@ export PYTHONUNBUFFERED=1
 WORK_BASE="${WORK_BASE:-/mnt/workspace}"
 REPO_DIR="${WORK_BASE}/orangepi-aifly-1b-v2-cuda"
 LOG_FILE="${WORK_BASE}/aifly_v2_run.log"
-MIRROR_URL="https://ghfast.top/https://github.com/GitBubble/orangepi-aifly-1b-v2-cuda.git"
-DIRECT_URL="https://github.com/GitBubble/orangepi-aifly-1b-v2-cuda.git"
+
+URLS=(
+  "https://ghfast.top/https://github.com/GitBubble/orangepi-aifly-1b-v2-cuda.git"
+  "https://gh-proxy.com/https://github.com/GitBubble/orangepi-aifly-1b-v2-cuda.git"
+  "https://github.com/GitBubble/orangepi-aifly-1b-v2-cuda.git"
+)
 
 mkdir -p "${WORK_BASE}"
 cd "${WORK_BASE}"
@@ -17,20 +21,26 @@ if [[ -d "${REPO_DIR}/.git" ]]; then
   echo "[bootstrap] Updating existing repo at ${REPO_DIR}..."
   cd "${REPO_DIR}"
   if ! git pull --ff-only; then
-    echo "[bootstrap] Default remote pull failed; trying fallback URL..."
-    CUR_URL="$(git remote get-url origin || true)"
-    if [[ "${CUR_URL}" == *"ghfast.top"* ]]; then
-      git pull --ff-only "${DIRECT_URL}" main || true
-    else
-      git pull --ff-only "${MIRROR_URL}" main || true
-    fi
+    for u in "${URLS[@]}"; do
+      echo "[bootstrap] Trying pull from ${u}..."
+      if git pull --ff-only "${u}" main; then
+        break
+      fi
+    done
   fi
 else
-  echo "[bootstrap] Cloning GitBubble/orangepi-aifly-1b-v2-cuda..."
-  if ! git clone --depth 1 "${MIRROR_URL}" "${REPO_DIR}"; then
-    echo "[bootstrap] ghfast.top mirror unavailable; falling back to github.com..."
+  CLONED=0
+  for u in "${URLS[@]}"; do
+    echo "[bootstrap] Trying git clone from ${u}..."
     rm -rf "${REPO_DIR}"
-    git clone --depth 1 "${DIRECT_URL}" "${REPO_DIR}"
+    if git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15 clone --depth 1 "${u}" "${REPO_DIR}"; then
+      CLONED=1
+      break
+    fi
+  done
+  if [[ "${CLONED}" -ne 1 ]]; then
+    echo "[bootstrap] ERROR: Failed to clone repository from all endpoints." >&2
+    exit 1
   fi
   cd "${REPO_DIR}"
 fi
