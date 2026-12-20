@@ -53,40 +53,77 @@ else:
     print("All required lightweight packages already installed.", flush=True)
 PY
 
-# 2. Fetch v2.0-data tarball from public GitHub Release with mirror fallback
+# 2. Fetch v2.1-data tarball from public GitHub Release using pure Python stdlib (zero curl/wget dependency!)
 if [ ! -f "${DATA_DIR}/cpt_v2_train.jsonl" ] || [ ! -f "${DATA_DIR}/sft_v2_train.jsonl" ]; then
-    log "Step 2/7: Fetching ${TARBALL_NAME} from Release ${RELEASE_TAG}..."
-    RAW_URL="https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_TAG}/${TARBALL_NAME}"
-    SHA_URL="https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_TAG}/SHA256SUMS.txt"
-    MIRRORS=(
-        "${RAW_URL}"
-        "https://ghfast.top/${RAW_URL}"
-        "https://gh-proxy.com/${RAW_URL}"
-    )
-    TAR_PATH="${WORK_DIR}/${TARBALL_NAME}"
-    DOWNLOADED=0
-    for url in "${MIRRORS[@]}"; do
-        log "  Trying: ${url}"
-        if curl -fL --connect-timeout 15 --retry 2 -o "${TAR_PATH}" "${url}"; then
-            DOWNLOADED=1
+    log "Step 2/8: Fetching ${TARBALL_NAME} from Release ${RELEASE_TAG} (pure Python urllib)..."
+    WORK_DIR="${WORK_DIR}" DATA_DIR="${DATA_DIR}" GITHUB_REPO="${GITHUB_REPO}" RELEASE_TAG="${RELEASE_TAG}" TARBALL_NAME="${TARBALL_NAME}" python3 - <<'PY'
+import hashlib, os, tarfile, urllib.request
+
+work_dir = os.environ["WORK_DIR"]
+data_dir = os.environ["DATA_DIR"]
+repo = os.environ["GITHUB_REPO"]
+tag = os.environ["RELEASE_TAG"]
+tar_name = os.environ["TARBALL_NAME"]
+
+raw_tar = f"https://github.com/{repo}/releases/download/{tag}/{tar_name}"
+raw_sha = f"https://github.com/{repo}/releases/download/{tag}/SHA256SUMS.txt"
+prefixes = ["https://gh-proxy.com/", "", "https://ghfast.top/"]
+tar_path = os.path.join(work_dir, tar_name)
+
+def download(url, dst, timeout=60):
+    req = urllib.request.Request(url, headers={"User-Agent": "python-urllib/3"})
+    with urllib.request.urlopen(req, timeout=timeout) as r, open(dst + ".tmp", "wb") as f:
+        total = 0
+        while True:
+            chunk = r.read(1 << 18)
+            if not chunk:
+                break
+            f.write(chunk)
+            total += len(chunk)
+    os.replace(dst + ".tmp", dst)
+    return total
+
+ok = False
+for pfx in prefixes:
+    url = pfx + raw_tar
+    print(f"  Trying: {url}", flush=True)
+    try:
+        n = download(url, tar_path, timeout=90)
+        if n > 1_000_000:
+            print(f"  Downloaded {n / 1048576:.2f} MiB OK", flush=True)
+            ok = True
             break
-        fi
-    done
-    if [ "${DOWNLOADED}" -ne 1 ]; then
-        log "ERROR: Failed to download ${TARBALL_NAME} from all mirrors."
-        exit 1
-    fi
-    # Verify SHA-256 if SHA256SUMS.txt reachable
-    for m_prefix in "" "https://ghfast.top/" "https://gh-proxy.com/"; do
-        if curl -fsL --connect-timeout 10 -o "${WORK_DIR}/SHA256SUMS.txt" "${m_prefix}${SHA_URL}"; then
-            (cd "${WORK_DIR}" && sha256sum -c SHA256SUMS.txt)
-            break
-        fi
-    done
-    tar -xzf "${TAR_PATH}" -C "${DATA_DIR}"
+    except Exception as e:
+        print(f"  Failed ({e})", flush=True)
+if not ok:
+    raise SystemExit(f"ERROR: Failed to download {tar_name} from all endpoints.")
+
+sha_path = os.path.join(work_dir, "SHA256SUMS.txt")
+for pfx in prefixes:
+    try:
+        download(pfx + raw_sha, sha_path, timeout=20)
+        expected = open(sha_path, encoding="utf-8").read().strip().split()[0]
+        h = hashlib.sha256()
+        with open(tar_path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        got = h.hexdigest()
+        if got != expected:
+            raise SystemExit(f"SHA256 mismatch: expected {expected}, got {got}")
+        print(f"  SHA-256 verified OK: {got}", flush=True)
+        break
+    except SystemExit:
+        raise
+    except Exception:
+        pass
+
+with tarfile.open(tar_path, "r:gz") as tf:
+    tf.extractall(data_dir)
+print("  Extracted files:", sorted(os.listdir(data_dir)), flush=True)
+PY
     ls -lh "${DATA_DIR}"
 else
-    log "Step 2/7: SKIP — datasets already present in ${DATA_DIR}."
+    log "Step 2/8: SKIP — datasets already present in ${DATA_DIR}."
 fi
 
 # 3. Stage-1 Full-Parameter BF16 CPT
