@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Zero-curl Jupyter Notebook Cell / Terminal bootstrap for OrangePi-AIfly-1B v2.1 (ModelScope 24 GB CUDA).
-# Safe to re-run: pulls latest scripts and auto-resumes CPT/SFT checkpoints in /mnt/workspace/aifly_v2/.
+# Fast HTTP-zipball bootstrap for OrangePi-AIfly-1B v2.1 (ModelScope 24 GB CUDA).
+# Avoids hanging git-clone-over-proxy; uses pure Python HTTP GET with strict 20s timeout
+# across live-verified CN mirrors, extracts in ~1s, and auto-resumes checkpoints in /mnt/workspace/aifly_v2/.
 set -euo pipefail
 
 export PYTHONUNBUFFERED=1
@@ -8,92 +9,63 @@ WORK_BASE="${WORK_BASE:-/mnt/workspace}"
 REPO_DIR="${WORK_BASE}/orangepi-aifly-1b-v2-cuda"
 LOG_FILE="${WORK_BASE}/aifly_v2_run.log"
 
-URLS=(
-  "https://gh-proxy.com/https://github.com/GitBubble/orangepi-aifly-1b-v2-cuda.git"
-  "https://github.com/GitBubble/orangepi-aifly-1b-v2-cuda.git"
-  "https://ghfast.top/https://github.com/GitBubble/orangepi-aifly-1b-v2-cuda.git"
-)
-
 mkdir -p "${WORK_BASE}"
 cd "${WORK_BASE}"
 
-if command -v git >/dev/null 2>&1; then
-  if [[ -d "${REPO_DIR}/.git" ]]; then
-    echo "[bootstrap] Updating existing repo at ${REPO_DIR}..."
-    cd "${REPO_DIR}"
-    if ! git pull --ff-only; then
-      for u in "${URLS[@]}"; do
-        echo "[bootstrap] Trying pull from ${u}..."
-        if git pull --ff-only "${u}" main; then
-          break
-        fi
-      done
-    fi
-  else
-    CLONED=0
-    for u in "${URLS[@]}"; do
-      echo "[bootstrap] Trying git clone from ${u}..."
-      rm -rf "${REPO_DIR}"
-      if git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15 clone --depth 1 "${u}" "${REPO_DIR}"; then
-        CLONED=1
-        break
-      fi
-    done
-    if [[ "${CLONED}" -ne 1 ]]; then
-      echo "[bootstrap] git clone failed; falling back to Python zipball download..."
-      python3 - <<'PY'
-import os, shutil, urllib.request, zipfile
-base = os.environ.get("WORK_BASE", "/mnt/workspace")
-repo = os.path.join(base, "orangepi-aifly-1b-v2-cuda")
-zpath = os.path.join(base, "v2_repo.zip")
-raw = "https://github.com/GitBubble/orangepi-aifly-1b-v2-cuda/archive/refs/heads/main.zip"
-for pfx in ("https://gh-proxy.com/", "", "https://ghfast.top/"):
-    try:
-        req = urllib.request.Request(pfx + raw, headers={"User-Agent": "python-urllib/3"})
-        with urllib.request.urlopen(req, timeout=45) as r, open(zpath, "wb") as f:
-            shutil.copyfileobj(r, f)
-        shutil.rmtree(repo, ignore_errors=True)
-        with zipfile.ZipFile(zpath) as zf:
-            zf.extractall(base)
-        os.rename(os.path.join(base, "orangepi-aifly-1b-v2-cuda-main"), repo)
-        os.remove(zpath)
-        print("[bootstrap] Zipball download OK")
-        break
-    except Exception as e:
-        print(f"[bootstrap] Zipball failed ({pfx}): {e}")
-else:
-    raise SystemExit("ERROR: Failed to fetch repository from all endpoints.")
-PY
-    fi
-    cd "${REPO_DIR}"
-  fi
-else
-  echo "[bootstrap] git not installed; downloading repo zipball via pure Python..."
-  python3 - <<'PY'
-import os, shutil, urllib.request, zipfile
-base = os.environ.get("WORK_BASE", "/mnt/workspace")
-repo = os.path.join(base, "orangepi-aifly-1b-v2-cuda")
-zpath = os.path.join(base, "v2_repo.zip")
-raw = "https://github.com/GitBubble/orangepi-aifly-1b-v2-cuda/archive/refs/heads/main.zip"
-for pfx in ("https://gh-proxy.com/", "", "https://ghfast.top/"):
-    try:
-        req = urllib.request.Request(pfx + raw, headers={"User-Agent": "python-urllib/3"})
-        with urllib.request.urlopen(req, timeout=45) as r, open(zpath, "wb") as f:
-            shutil.copyfileobj(r, f)
-        shutil.rmtree(repo, ignore_errors=True)
-        with zipfile.ZipFile(zpath) as zf:
-            zf.extractall(base)
-        os.rename(os.path.join(base, "orangepi-aifly-1b-v2-cuda-main"), repo)
-        os.remove(zpath)
-        print("[bootstrap] Zipball download OK")
-        break
-    except Exception as e:
-        print(f"[bootstrap] Zipball failed ({pfx}): {e}")
-else:
-    raise SystemExit("ERROR: Failed to fetch repository from all endpoints.")
-PY
-  cd "${REPO_DIR}"
-fi
+echo "[bootstrap] Downloading latest orangepi-aifly-1b-v2-cuda (HTTP zipball, zero git hang)..."
+WORK_BASE="${WORK_BASE}" REPO_DIR="${REPO_DIR}" python3 - <<'PY'
+import os, shutil, socket, time, urllib.request, zipfile
 
+socket.setdefaulttimeout(20)
+work_base = os.environ["WORK_BASE"]
+repo_dir = os.environ["REPO_DIR"]
+zpath = os.path.join(work_base, "v2_repo.zip")
+raw = "https://github.com/GitBubble/orangepi-aifly-1b-v2-cuda/archive/refs/heads/main.zip"
+prefixes = [
+    "https://gh.llkk.cc/",
+    "https://gh-proxy.com/",
+    "https://v6.gh-proxy.com/",
+    "",
+]
+
+ok = False
+for pfx in prefixes:
+    url = pfx + raw
+    t0 = time.time()
+    print(f"[bootstrap] Trying {url} ...", flush=True)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=20) as r, open(zpath + ".tmp", "wb") as f:
+            total = 0
+            while True:
+                chunk = r.read(65536)
+                if not chunk:
+                    break
+                f.write(chunk)
+                total += len(chunk)
+        os.replace(zpath + ".tmp", zpath)
+        if total < 50_000 or not zipfile.is_zipfile(zpath):
+            raise RuntimeError(f"invalid zip ({total} bytes)")
+        print(f"[bootstrap] Downloaded {total/1024:.1f} KiB in {time.time()-t0:.2f}s", flush=True)
+        ok = True
+        break
+    except Exception as e:
+        print(f"[bootstrap] Failed ({e})", flush=True)
+
+if not ok:
+    raise SystemExit("[bootstrap] ERROR: Failed to download repo zip from all endpoints.")
+
+extract_dir = os.path.join(work_base, "orangepi-aifly-1b-v2-cuda-main")
+shutil.rmtree(extract_dir, ignore_errors=True)
+with zipfile.ZipFile(zpath) as zf:
+    zf.extractall(work_base)
+os.remove(zpath)
+shutil.rmtree(repo_dir, ignore_errors=True)
+os.rename(extract_dir, repo_dir)
+print(f"[bootstrap] Extracted cleanly -> {repo_dir}", flush=True)
+PY
+
+cd "${REPO_DIR}"
+chmod +x run_modelscope.sh bootstrap.sh
 echo "[bootstrap] Starting v2.1 pipeline (logging to ${LOG_FILE})..."
 bash run_modelscope.sh 2>&1 | tee -a "${LOG_FILE}"

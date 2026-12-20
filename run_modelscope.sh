@@ -82,8 +82,9 @@ PY
 if [ ! -f "${DATA_DIR}/cpt_v2_train.jsonl" ] || [ ! -f "${DATA_DIR}/sft_v2_train.jsonl" ]; then
     log "Step 2/8: Fetching ${TARBALL_NAME} from Release ${RELEASE_TAG} (pure Python urllib)..."
     WORK_DIR="${WORK_DIR}" DATA_DIR="${DATA_DIR}" GITHUB_REPO="${GITHUB_REPO}" RELEASE_TAG="${RELEASE_TAG}" TARBALL_NAME="${TARBALL_NAME}" python3 - <<'PY'
-import hashlib, os, tarfile, urllib.request
+import hashlib, os, socket, tarfile, time, urllib.request
 
+socket.setdefaulttimeout(25)
 work_dir = os.environ["WORK_DIR"]
 data_dir = os.environ["DATA_DIR"]
 repo = os.environ["GITHUB_REPO"]
@@ -92,11 +93,13 @@ tar_name = os.environ["TARBALL_NAME"]
 
 raw_tar = f"https://github.com/{repo}/releases/download/{tag}/{tar_name}"
 raw_sha = f"https://github.com/{repo}/releases/download/{tag}/SHA256SUMS.txt"
-prefixes = ["https://gh-proxy.com/", "", "https://ghfast.top/"]
+prefixes = ["https://gh.llkk.cc/", "https://gh-proxy.com/", "https://v6.gh-proxy.com/", ""]
 tar_path = os.path.join(work_dir, tar_name)
 
-def download(url, dst, timeout=60):
-    req = urllib.request.Request(url, headers={"User-Agent": "python-urllib/3"})
+def download(url, dst, timeout=25, show_progress=False):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    t0 = time.time()
+    next_mark = 2 * 1024 * 1024
     with urllib.request.urlopen(req, timeout=timeout) as r, open(dst + ".tmp", "wb") as f:
         total = 0
         while True:
@@ -105,6 +108,10 @@ def download(url, dst, timeout=60):
                 break
             f.write(chunk)
             total += len(chunk)
+            if show_progress and total >= next_mark:
+                dt = max(time.time() - t0, 1e-3)
+                print(f"    ... {total/1048576:.1f} MiB ({total/1048576/dt:.2f} MiB/s)", flush=True)
+                next_mark += 2 * 1024 * 1024
     os.replace(dst + ".tmp", dst)
     return total
 
@@ -113,7 +120,7 @@ for pfx in prefixes:
     url = pfx + raw_tar
     print(f"  Trying: {url}", flush=True)
     try:
-        n = download(url, tar_path, timeout=90)
+        n = download(url, tar_path, timeout=25, show_progress=True)
         if n > 1_000_000:
             print(f"  Downloaded {n / 1048576:.2f} MiB OK", flush=True)
             ok = True
