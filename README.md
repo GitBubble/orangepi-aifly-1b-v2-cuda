@@ -1,20 +1,20 @@
 <p align="center">
-  <samp>Stock MiniCPM5-1B ──→ Full BF16 CPT (PPL 1.95) ──→ KL-LoRA SFT (cos 0.9996) ──→ QAT-S8 (98.44% Top-1)</samp>
+  <samp>CUDA 24 GB &amp; Apple Silicon MPS  ──→  CPT (PPL 1.95)  ──→  KL-LoRA (cos 0.9996)  ──→  QAT-S8 (98.44%)</samp>
 </p>
 
 <h1 align="center">OrangePi-AIfly-1B v2.1</h1>
 
 <p align="center">
-  <b>面向单张 24 GB CUDA 显卡的「懂 OrangePi AIFLY 开发板」1B 专家模型全链路训练与三门禁评估套件。</b>
+  <b>同时支持 NVIDIA CUDA（24 GB+）与 Apple Silicon MPS（M 系列 24–128 GB）的「懂 OrangePi AIFLY 开发板」1B 专家模型训练与三门禁评估套件。</b>
   <br>
-  以全参 CPT 注入 Hi3403 双核 NPU / 40-Pin / SVP_ACL 知识，用零显存教师 KL-LoRA 锁住通用能力，经三套独立门禁检验后交付端侧部署。
+  一条命令自动识别 CUDA / MPS 并匹配最优显存分桶与注意力核：全参 CPT 注入 Hi3403 双核手册，零显存教师 KL-LoRA 锁住老能力，经三道硬门禁验收后交付端侧上板。
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Backends-CUDA_%26_Apple_MPS-6366f1?style=flat-square" alt="backends">
   <img src="https://img.shields.io/badge/Domain_PPL-4.34_to_1.95-0ea5e9?style=flat-square" alt="ppl">
   <img src="https://img.shields.io/badge/Cloze_30-73.3%25_(+20pp)-10b981?style=flat-square" alt="cloze">
   <img src="https://img.shields.io/badge/QAT--S8_Top--1-98.44%25-f59e0b?style=flat-square" alt="qat">
-  <img src="https://img.shields.io/badge/GPU-Single_24GB_CUDA-6366f1?style=flat-square" alt="gpu">
   <img src="https://img.shields.io/badge/Code_Gen-27.20_tok%2Fs-14b8a6?style=flat-square" alt="tps">
   <img src="https://img.shields.io/badge/license-Apache--2.0_/_MIT-64748b?style=flat-square" alt="license">
 </p>
@@ -31,62 +31,67 @@
 
 ---
 
-## 为什么不直接做普通 LoRA 微调
+## 为什么这套训练链能在 CUDA 与 Apple MPS 上无缝切换
 
-- ✗ **直接 SFT 记不住硬件手册**：33.56M 字符的 Hi3403 手册（DPICO 5.6T + DLite 4.8T、IVE/VENC/VDEC/MPP/ISP 与 40-Pin 引脚表）靠浅层 LoRA 无法形成稳定事实记忆，必须先跑 Stage-1 全参 BF16 CPT。
-- ✗ **常规微调会遗忘通用对话与代码**：无锚点训练极易重蹈 `Ep2.6` 覆辙（代码门禁暴跌）；本套件在 Stage-2 用 `set_lora_enabled(False)` 原地切换 CPT 教师做 KL 锚定，**零额外显存占用**同时守住老能力与学进新工具。
-- ✓ **拒绝肉眼抽检，三道硬门禁把关**：代码用例直接喂给真实 `clang` / `gcc -fsyntax-only` 与 `ast.parse()`，通过全部三套独立评测集才允许合入与上板打包。
+- ✓ **统一硬件自适配（`train/device_utils.py`）**：启动自动按 `CUDA > MPS > CPU` 检测后端并匹配显存/统一内存配置——24 GB CUDA 启用 `AdamW8bit`/TF32，64–128 GB Apple Silicon（如 M5 Max）自动切入高吞吐分桶（`gc_threshold=4608`）与定长 `512` LM-Head 补齐，避免 Metal shader 反复重编。
+- ✓ **MPS BF16 SDPA 版本防呆**：PyTorch `>= 2.13` 自动启用经实测对齐的原生 MPS BF16 SDPA（`cos >= 0.999`），旧版 PyTorch 自动回退 `eager` 规避 GQA 精度问题，并内置 `scripts/verify_mps_sdpa_parity.py` 一键校验。
+- ✓ **零额外显存教师 KL-LoRA**：Stage-2 用 `set_lora_enabled(False)` 原地切换 CPT 教师做 KL 锚定，单卡 24 GB 或 M 系列笔记本都无需加载第二份权重。
 
-## 各阶段消融与实板门禁对比（measured）
+## CUDA 与 Apple Silicon MPS 双平台配置与实测结果（measured）
 
-| 训练阶段 | 领域 PPL | 30 题硬件 Cloze | 关键能力 / 硬件对齐实测 | 所需显存 |
-| :--- | :---: | :---: | :--- | :---: |
-| **Stock `MiniCPM5-1B`** | `4.34` | `53.3%` | 通用基座，缺少 Hi3403 引脚与 `svp_acl` 事实 | — |
-| **Stage-1 · 全参 BF16 CPT** | **`1.95`** | **`73.3% (+20pp)`** | 12,084 篇文档（33.56M 字符）chunked CE + 自动续训 | 单卡 24 GB |
-| **Stage-2 · KL-LoRA SFT** | 保持 | 保持 | 10,987 对话，`bf16_cos = 0.999565`，`fp32_top1` 全匹配 | 单卡 24 GB |
-| **Stage-3 · 硬件精确 QAT-S8** | 保持 | 保持 | 实板 Top-1 **`379/385 (98.44%)`**，写 C 代码 **`27.20 tok/s`** | 单卡 / 实板 |
+| 硬件平台与档位 | 自动配置档位 | 注意力与优化器 | 实测里程碑指标 |
+| :--- | :--- | :--- | :--- |
+| **Apple Silicon 64–128 GB (M5 Max MPS)** | `mps_high` (`gc_thr=4608`, 定长 512 块) | 原生 BF16 SDPA + `FP32StateBF16AdamW` | Stage-1 CPT **83 min** · PPL **`4.34→1.95`** · Cloze **`73.3%`** |
+| **Apple Silicon 24–48 GB (M Pro MPS)** | `mps_24g` (`gc_thr=2048`, 定长 512 块) | 原生 BF16 SDPA + `FP32StateBF16AdamW` | 同超参低内存稳跑 CPT + KL-LoRA SFT + 三门禁 |
+| **NVIDIA 24 GB CUDA (ModelScope / 4090)** | `cuda_24g` (`gc_thr=2048`, TF32) | 原生 BF16 SDPA + `AdamW8bit` / `FP32State` | `11–16.5 GB` 峰值显存稳跑全链路，FP32 合并 `top1` 100% 一致 |
+| **实板交付结果 (OrangePi AIFLY 8G)** | QAT-S8 + 单 OM V3 | `379/385 (98.44%)` Top-1 对齐 | 离线写可编译 `svp_acl.h` 代码达 **`27.20 tok/s`**，MMZ `0 KB` 泄漏 |
 
-## 看一眼就能用的 4 条单卡训练铁律
+## 看一眼就能用的 4 条跨平台训练铁律
 
-1. **Chunked Linear CE (`chunk=512`) + BF16 SDPA**：在不降精度前提下单张 24 GB 卡稳跑 1B 全参 CPT，每 50 步自动写断点支持无缝续训。
-2. **双桶混合损失**：1,987 条新能力样本（`kl_weight=0.0`）自由吸收 `AIFLY助手` 身份与 15-Tool `board_docs` 路由；8,379 条老能力锚点（`kl_weight=1.0`）叠加 `0.08 · D_KL`。
-3. **三套严格隔离评测集**：`Gate A`（97 题综合/4K-16K）、`Gate B`（12 题双核 + `board_docs`）、`Gate C`（10 题真编译器校验 Hi3403 应用编程）。
+1. **同一套脚本，零代码改写**：用 `bash run_pipeline.sh --device auto`（或显式 `--device mps` / `--device cuda`）跑通数据拉取、CPT、Cloze、KL-LoRA 合并与 Gate A/B/C。
+2. **双桶混合损失**：1,987 条新能力样本（`kl_weight=0.0`）跳过教师前向自由吸收 `board_docs` 与 Hi3403 编程；8,379 条老能力样本叠加 `0.08 · D_KL` 锁住通用能力。
+3. **三套严格隔离门禁**：`Gate A`（97 题综合/长窗）、`Gate B`（12 题双核 + `board_docs`）、`Gate C`（10 题真 `clang`/`gcc -fsyntax-only` 编译器校验）。
 4. **洁净开源边界**：仓库仅含脚本、Apache-2.0 校验头文件与评测集，**零专有二进制（`.ko/.so/.om/.pdf`）与凭证**。
 
-## 快速开始（ModelScope 24 GB CUDA）
+## 快速开始（Apple Silicon MPS / NVIDIA CUDA 二选一）
 
 ```bash
-# 推荐镜像：ubuntu22.04-cuda13.0.3-py312-torch2.13.0-1.40.1
-cd /mnt/workspace
 git clone --depth 1 https://gitcode.com/ArthurBetter/orangepi-aifly-1b-v2-cuda.git
-cd orangepi-aifly-1b-v2-cuda && chmod +x run_modelscope.sh
+cd orangepi-aifly-1b-v2-cuda && chmod +x run_pipeline.sh run_modelscope.sh
 
-# 后台启动 Stage-1 CPT -> Cloze -> Stage-2 KL-LoRA -> 三门禁全自动流水线
-nohup bash run_modelscope.sh > /mnt/workspace/aifly_v2_run.log 2>&1 &
-tail -f /mnt/workspace/aifly_v2_run.log
+# 方式 1：macOS Apple Silicon (M3/M4/M5 MPS) 本地一键启动（自动输出到 ./work_aifly_v2）
+bash run_pipeline.sh --device mps
+
+# 方式 2：NVIDIA 24 GB CUDA / ModelScope Notebook 后台启动（向后兼容 run_modelscope.sh）
+nohup bash run_pipeline.sh --device cuda --profile cuda_24g > aifly_v2_run.log 2>&1 &
+
+# 可选（Apple MPS 首次运行前核验本机 PyTorch SDPA 数值对齐）
+python3 scripts/verify_mps_sdpa_parity.py --model ./work_aifly_v2/base_model --lengths 64,512,2048
 ```
-
-> 可选自动上传：运行前设置环境变量 `MODELSCOPE_API_TOKEN` 与 `MODELSCOPE_REPO`，合并校验通过后的 BF16 权重会自动推送至 ModelScope Hub。
 
 ## 训练与门禁全景
 
 ```text
-OpenBMB/MiniCPM5-1B ──→ train/train_cpt_v2_cuda.py (全参 BF16 CPT · 12,084 文档)
+OpenBMB/MiniCPM5-1B ──→ train/device_utils.py (CUDA / Apple MPS 自动分桶 + SDPA 守卫)
+                              │
+                              ▼
+                        train/train_cpt_v2.py (全参 BF16 CPT · 12,084 文档 · 每 50 步断点)
                               │
                               ▼
                         eval/eval_cpt_cloze.py (30 题零样本双核事实检验: 53.3% → 73.3%)
                               │
                               ▼
-                        train/train_sft_v2_cuda.py (零显存教师 KL-LoRA · FP32 校验合并)
+                        train/train_sft_v2.py (零显存教师 KL-LoRA · CPU FP32 + 设备 BF16 双校验合并)
                               │
                               ▼
                         Gate A (97 题) + Gate B (12 题双核) + Gate C (10 题真编译器校验)
 ```
 
-## 核心脚本与关联仓
+## 核心入口与关联仓
 
-- [一键端到端入口 `run_modelscope.sh`](run_modelscope.sh) · [交互式 Notebook](OrangePi_AIfly_1B_v2_ModelScope.ipynb)
-- [Stage-1 CPT & Stage-2 KL-LoRA 训练源码](train/) · [三门禁自动化评估脚本](eval/)
+- [统一双后端流水线 `run_pipeline.sh`](run_pipeline.sh) · [ModelScope 兼容入口 `run_modelscope.sh`](run_modelscope.sh)
+- [设备与显存适配层 `train/device_utils.py`](train/device_utils.py) · [MPS SDPA 对齐校验 `scripts/verify_mps_sdpa_parity.py`](scripts/verify_mps_sdpa_parity.py)
+- [Stage-1 CPT & Stage-2 KL-LoRA 源码](train/) · [三门禁自动化评估脚本](eval/)
 - 配套权重诊断台：[minicpm-train-studio（168 层权重谱分析与量化诊断台）](https://gitcode.com/ArthurBetter/minicpm-train-studio)
 
 <br>
@@ -100,5 +105,5 @@ OpenBMB/MiniCPM5-1B ──→ train/train_cpt_v2_cuda.py (全参 BF16 CPT · 12,
 </p>
 
 <p align="center">
-  <sub>Apache-2.0 / MIT License · 洁净开源训练脚本、校验头文件与三门禁评测集（不含任何专有二进制与凭证）</sub>
+  <sub>Apache-2.0 / MIT License · 洁净开源双平台（CUDA / Apple MPS）训练脚本、校验头文件与三门禁评测集</sub>
 </p>

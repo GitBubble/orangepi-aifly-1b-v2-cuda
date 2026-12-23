@@ -258,7 +258,9 @@ def main() -> None:
     ap.add_argument("--model", type=Path, default=Path("/mnt/workspace/aifly_v2/checkpoints/orangepi_aifly_1b_v2_sft_bf16"))
     ap.add_argument("--manual-json", type=Path, default=BUNDLE_ROOT / "data/aifly_user_manual_sections.json")
     ap.add_argument("--train-jsonl", type=Path, default=BUNDLE_ROOT / "data_v2/sft_v2_train.jsonl")
-    ap.add_argument("--out", type=Path, default=Path("/mnt/workspace/aifly_v2/logs/stage2_v2_dualcore_report.json"))
+    ap.add_argument("--device", default="auto", help="auto|cuda|mps|cpu")
+    ap.add_argument("--attn", default="auto", choices=["auto", "sdpa", "eager"])
+    ap.add_argument("--out", type=Path, default=Path("./work_aifly_v2/logs/stage2_v2_dualcore_report.json"))
     ap.add_argument("--check-disjoint-only", action="store_true")
     args = ap.parse_args()
 
@@ -268,16 +270,20 @@ def main() -> None:
         assert disjoint["overlap_cases"] == 0, f"Prompt overlap found: {disjoint}"
         return
 
+    sys.path.insert(0, str(BUNDLE_ROOT / "train"))
+    from device_utils import empty_device_cache, resolve_attn_impl, resolve_device
+
     t0 = time.time()
-    device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
+    device = resolve_device(args.device)
+    attn_impl = resolve_attn_impl(device, args.attn)
     manual_idx = BoardManualIndex(args.manual_json)
 
-    print(f"\n=== Gate B (v2) Eval: {args.model} on {device} ===", flush=True)
+    print(f"\n=== Gate B (v2) Eval: {args.model} on {device} (attn={attn_impl}) ===", flush=True)
     tok = AutoTokenizer.from_pretrained(str(args.model))
     model = AutoModelForCausalLM.from_pretrained(
         str(args.model),
         dtype=torch.bfloat16,
-        attn_implementation="sdpa" if device == "cuda" else "eager",
+        attn_implementation=attn_impl,
     ).to(device)
     model.eval()
 
@@ -353,9 +359,7 @@ def main() -> None:
         print(f"  [{row['id']:28s}] {'PASS' if row['passed'] else 'FAIL'} (facts={row['matched']}, ah={len(row.get('anti_halluc_hits', []))})", flush=True)
 
     del model
-    gc.collect()
-    if device == "cuda":
-        torch.cuda.empty_cache()
+    empty_device_cache(device)
 
     raw_rows = [r for r in results if r["mode"] == "raw"]
     ag_pos_rows = [r for r in results if r["mode"] == "agent_pos"]

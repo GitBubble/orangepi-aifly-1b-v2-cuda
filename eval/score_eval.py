@@ -403,6 +403,8 @@ def aggregate_report(results: List[Dict[str, Any]], model_path: str, elapsed_sec
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", required=True, help="HF checkpoint directory")
+    parser.add_argument("--device", default="auto", help="auto|cuda|mps|cpu")
+    parser.add_argument("--attn", default="auto", choices=["auto", "sdpa", "eager"])
     parser.add_argument("--preds-out", required=True, help="Output JSONL predictions file")
     parser.add_argument("--report-out", required=True, help="Output JSON summary report file")
     parser.add_argument("--rescore-only", action="store_true", help="Re-score existing --preds-out without running inference")
@@ -421,13 +423,18 @@ def main():
                     rec = json.loads(line)
                     preds_map[rec["id"]] = rec["prediction"]
     else:
-        device = ("cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")) if args.device == "auto" else args.device
-        print(f"Loading model {args.model} on {device} (bf16)...", flush=True)
+        import sys as _sys
+        _sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "train"))
+        from device_utils import resolve_attn_impl, resolve_device
+
+        device = resolve_device(args.device)
+        attn_impl = resolve_attn_impl(device, args.attn)
+        print(f"Loading model {args.model} on {device} (bf16, attn={attn_impl})...", flush=True)
         tok = AutoTokenizer.from_pretrained(args.model)
         model = AutoModelForCausalLM.from_pretrained(
             args.model,
             dtype=torch.bfloat16,
-            attn_implementation="sdpa" if device == "cuda" else "eager",
+            attn_implementation=attn_impl,
         ).to(device)
         model.eval()
 

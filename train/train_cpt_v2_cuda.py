@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
 Stage-1 Full-Parameter BF16 Continual Pre-Training (CPT) for OrangePi-AIfly-1B v2
-on a single 24 GB NVIDIA CUDA GPU (PyTorch >= 2.4, SDPA, zero flash-attn dependency).
+on NVIDIA CUDA GPUs (24 GB+) AND Apple Silicon MPS (M-Series 24–128 GB unified RAM).
 
-Key 24 GB VRAM Engineering:
+Key Dual-Backend Engineering:
   - Auto-downloads stock `OpenBMB/MiniCPM5-1B` via ModelScope (or HF fallback).
-  - Native BF16 SDPA (`attn_implementation="sdpa"`) + gradient checkpointing (`use_reentrant=False`).
-  - Chunked Linear Cross-Entropy (`chunk=512`), eliminating `(B*L, 130560)` FP32 logits OOM.
-  - Optimizer: auto-uses `bitsandbytes.optim.AdamW8bit` when `--adam8bit` and available (~11 GB peak VRAM),
-    otherwise uses an in-place BF16-param / FP32-state AdamW (`~16.5 GB` peak VRAM) preserving full
-    FP32 momentum/variance precision at `lr=2.5e-5`!
+  - Auto-detects `--device auto|cuda|mps|cpu` & `--attn auto|sdpa|eager` (enables native BF16 SDPA
+    on CUDA and PyTorch >= 2.13 MPS; safely falls back to eager on older MPS PyTorch).
+  - Chunked Linear Cross-Entropy (`chunk=512`), with constant-shape tail padding on MPS to avoid
+    Metal shader recompilation and eliminate `(B*L, 130560)` FP32 logits OOM.
+  - Optimizer: auto-uses `bitsandbytes.optim.AdamW8bit` on CUDA when `--adam8bit auto|true`,
+    otherwise uses in-place `FP32StateBF16AdamW` (full FP32 momentum/variance precision on CUDA & MPS).
   - Packed `seq_len=2048` blocks with BOS (`<s>`) document boundaries, `eff_tokens ~ 131K/step`.
-  - Atomic resume checkpoints every `--save-every` steps -> `/mnt/workspace/aifly_v2/checkpoints/cpt_latest/`.
+  - Atomic resume checkpoints every `--save-every` steps.
   - Evaluates domain + `wikipedia_zh` + `c4_en` validation perplexity before & after CPT.
 """
 from __future__ import annotations
@@ -23,6 +24,7 @@ import math
 import os
 import random
 import shutil
+import sys
 import time
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -30,6 +32,18 @@ from typing import Dict, List, Tuple
 import torch
 import torch.nn.functional as F
 from transformers import AutoModelForCausalLM, AutoTokenizer
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from device_utils import (  # noqa: E402
+    configure_backend,
+    empty_device_cache,
+    get_hardware_summary,
+    get_mem_gb,
+    resolve_attn_impl,
+    resolve_device,
+    resolve_training_profile,
+    sync_device,
+)
 
 
 def ensure_base_model(base_dir: Path, model_id: str) -> Path:
@@ -60,11 +74,13 @@ def chunked_causal_ce(
     hidden: torch.Tensor,
     labels: torch.Tensor,
     chunk_size: int = 512,
+    constant_shape_pad: bool = False,
 ) -> torch.Tensor:
     """Memory-safe chunked linear cross-entropy over shifted (B, L-1, H) hidden states."""
     shift_h = hidden[:, :-1, :].reshape(-1, hidden.shape[-1])
     shift_y = labels[:, 1:].reshape(-1)
     n_tok = shift_y.shape[0]
+    H = shift_h.shape[-1]
     loss_sum = torch.zeros((), dtype=torch.float32, device=hidden.device)
     valid_cnt = 0
     for s in range(0, n_tok, chunk_size):
@@ -74,6 +90,10 @@ def chunked_causal_ce(
         valid = int((y_c != -100).sum().item())
         if valid == 0:
             continue
+        if constant_shape_pad and (e - s) < chunk_size:
+            pad_n = chunk_size - (e - s)
+            h_c = torch.cat([h_c, torch.zeros((pad_n, H), dtype=h_c.dtype, device=h_c.device)], dim=0)
+            y_c = torch.cat([y_c, torch.full((pad_n,), -100, dtype=y_c.dtype, device=y_c.device)], dim=0)
         logits_c = lm_head(h_c).float()
         loss_sum = loss_sum + F.cross_entropy(logits_c, y_c, ignore_index=-100, reduction="sum")
         valid_cnt += valid
@@ -127,7 +147,7 @@ class FP32StateBF16AdamW(torch.optim.Optimizer):
         return loss
 
 
-def build_optimizer(model, lr: float, weight_decay: float, use_adam8bit: str):
+def build_optimizer(model, lr: float, weight_decay: float, use_adam8bit: str, device: str):
     decay_params = []
     no_decay_params = []
     for name, p in model.named_parameters():
@@ -142,7 +162,7 @@ def build_optimizer(model, lr: float, weight_decay: float, use_adam8bit: str):
         {"params": no_decay_params, "weight_decay": 0.0},
     ]
 
-    if use_adam8bit in ("auto", "true", "1"):
+    if device.startswith("cuda") and use_adam8bit in ("auto", "true", "1"):
         try:
             import bitsandbytes as bnb  # type: ignore
 
@@ -155,7 +175,7 @@ def build_optimizer(model, lr: float, weight_decay: float, use_adam8bit: str):
             print(f"[Optimizer] bitsandbytes unavailable ({exc}); using FP32StateBF16AdamW", flush=True)
 
     opt = FP32StateBF16AdamW(groups, lr=lr, betas=(0.9, 0.95), eps=1e-8, weight_decay=weight_decay)
-    print("[Optimizer] Using FP32StateBF16AdamW (24 GB safe, FP32 moments)", flush=True)
+    print(f"[Optimizer] Using FP32StateBF16AdamW (device={device}, FP32 moments)", flush=True)
     return opt, "FP32StateBF16AdamW"
 
 
@@ -255,8 +275,7 @@ def eval_cpt_val(
         avg_loss = nll / max(ntok, 1)
         out[f"{grp}_loss"] = round(avg_loss, 4)
         out[f"{grp}_ppl"] = round(math.exp(min(avg_loss, 20.0)), 3)
-    if device.startswith("cuda"):
-        torch.cuda.empty_cache()
+    empty_device_cache(device)
     model.train()
     return out
 
@@ -285,17 +304,20 @@ def save_resume_ckpt(
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Stage-1 Full-Param BF16 CPT on 24 GB CUDA")
+    ap = argparse.ArgumentParser(description="Stage-1 Full-Param BF16 CPT (CUDA / Apple Silicon MPS / CPU)")
+    ap.add_argument("--device", default="auto", help="auto|cuda|mps|cpu")
+    ap.add_argument("--attn", default="auto", choices=["auto", "sdpa", "eager"], help="Attention backend")
+    ap.add_argument("--profile", default="auto", choices=["auto", "cuda_24g", "cuda_high", "mps_high", "mps_24g", "cpu"])
     ap.add_argument("--model-id", default="OpenBMB/MiniCPM5-1B")
-    ap.add_argument("--base-dir", type=Path, default=Path("/mnt/workspace/aifly_v2/base_model"))
+    ap.add_argument("--base-dir", type=Path, default=Path("./work_aifly_v2/base_model"))
     ap.add_argument("--train-jsonl", type=Path, required=True)
     ap.add_argument("--val-jsonl", type=Path, required=True)
-    ap.add_argument("--out-dir", type=Path, default=Path("/mnt/workspace/aifly_v2/checkpoints/orangepi_aifly_1b_v2_cpt_bf16"))
-    ap.add_argument("--resume-dir", type=Path, default=Path("/mnt/workspace/aifly_v2/checkpoints/cpt_latest"))
-    ap.add_argument("--metrics-out", type=Path, default=Path("/mnt/workspace/aifly_v2/logs/cpt_v2_metrics.json"))
+    ap.add_argument("--out-dir", type=Path, default=Path("./work_aifly_v2/checkpoints/orangepi_aifly_1b_v2_cpt_bf16"))
+    ap.add_argument("--resume-dir", type=Path, default=Path("./work_aifly_v2/checkpoints/cpt_latest"))
+    ap.add_argument("--metrics-out", type=Path, default=Path("./work_aifly_v2/logs/cpt_v2_metrics.json"))
     ap.add_argument("--seq-len", type=int, default=2048)
-    ap.add_argument("--micro-batch", type=int, default=2)
-    ap.add_argument("--grad-accum", type=int, default=32)  # 2 * 2048 * 32 = 131,072 tok/step
+    ap.add_argument("--micro-batch", type=int, default=0, help="0 = auto from hardware profile")
+    ap.add_argument("--grad-accum", type=int, default=0, help="0 = auto from hardware profile")
     ap.add_argument("--lm-head-chunk", type=int, default=512)
     ap.add_argument("--peak-lr", type=float, default=2.5e-5)
     ap.add_argument("--min-lr", type=float, default=2.5e-6)
@@ -306,14 +328,24 @@ def main() -> None:
     ap.add_argument("--max-steps", type=int, default=0)
     args = ap.parse_args()
 
-    device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
+    device = resolve_device(args.device)
+    configure_backend(device)
+    attn_impl = resolve_attn_impl(device, args.attn)
+    prof = resolve_training_profile(device, args.profile)
+    hw = get_hardware_summary(device)
+    if args.micro_batch <= 0:
+        args.micro_batch = int(prof["cpt_micro_batch"])
+    if args.grad_accum <= 0:
+        args.grad_accum = int(prof["cpt_grad_accum"])
+    const_pad = bool(prof["constant_chunk_pad"])
+    adam8bit_eff = prof["adam8bit_default"] if (args.adam8bit == "auto" and not device.startswith("cuda")) else args.adam8bit
+
     torch.manual_seed(args.seed)
-    if device == "cuda":
-        torch.backends.cuda.matmul.allow_tf32 = True
-        torch.backends.cudnn.allow_tf32 = True
-        gpu_name = torch.cuda.get_device_name(0)
-        gpu_gb = torch.cuda.get_device_properties(0).total_memory / 1e9
-        print(f"=== Stage-1 v2 Full-Param CPT | GPU: {gpu_name} ({gpu_gb:.1f} GB) | PyTorch {torch.__version__} ===", flush=True)
+    print(
+        f"=== Stage-1 v2 Full-Param CPT | device={device} ({hw['name']}, {hw['mem_total_gb']} GB) | "
+        f"profile={prof['name']} | attn={attn_impl} | PyTorch {torch.__version__} ===",
+        flush=True,
+    )
 
     base_dir = ensure_base_model(args.base_dir, args.model_id)
     tok = AutoTokenizer.from_pretrained(str(base_dir))
@@ -331,7 +363,7 @@ def main() -> None:
     model = AutoModelForCausalLM.from_pretrained(
         str(load_from),
         dtype=torch.bfloat16,
-        attn_implementation="sdpa",
+        attn_implementation=attn_impl,
     ).to(device)
     model.config.use_cache = False
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
@@ -343,7 +375,7 @@ def main() -> None:
     warmup_steps = max(4, int(0.05 * total_steps))
     min_lr_ratio = args.min_lr / args.peak_lr
 
-    optimizer, opt_name = build_optimizer(model, args.peak_lr, args.weight_decay, args.adam8bit)
+    optimizer, opt_name = build_optimizer(model, args.peak_lr, args.weight_decay, adam8bit_eff, device)
 
     def lr_lambda(step: int) -> float:
         if step < warmup_steps:
@@ -393,7 +425,7 @@ def main() -> None:
             mb = step_blocks[mbi * args.micro_batch : (mbi + 1) * args.micro_batch]
             inp = torch.tensor(mb, dtype=torch.long, device=device)
             h = model.model(input_ids=inp, use_cache=False).last_hidden_state
-            ce = chunked_causal_ce(model.lm_head, h, inp, chunk_size=args.lm_head_chunk)
+            ce = chunked_causal_ce(model.lm_head, h, inp, chunk_size=args.lm_head_chunk, constant_shape_pad=const_pad)
             (ce / float(n_mbs)).backward()
             loss_acc += float(ce.item()) / float(n_mbs)
             step_toks += inp.numel()
@@ -407,10 +439,9 @@ def main() -> None:
         tokens_done += step_toks
         last_loss = loss_acc
 
-        if device == "cuda":
-            torch.cuda.synchronize()
-            vram_gb = torch.cuda.max_memory_allocated() / 1e9
-            peak_vram_gb = max(peak_vram_gb, vram_gb)
+        sync_device(device)
+        mem_gb = get_mem_gb(device)
+        peak_vram_gb = max(peak_vram_gb, mem_gb)
 
         dt_step = time.time() - t_step
         tps = step_toks / max(dt_step, 1e-3)
@@ -447,6 +478,10 @@ def main() -> None:
 
     metrics = {
         "stage": "Stage-1 v2 Full-Param CPT",
+        "device": device,
+        "hardware": hw,
+        "profile": prof["name"],
+        "attn_implementation": attn_impl,
         "model_id": args.model_id,
         "optimizer": opt_name,
         "seq_len": args.seq_len,
@@ -466,9 +501,7 @@ def main() -> None:
     args.metrics_out.write_text(json.dumps(metrics, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(json.dumps(metrics, indent=2, ensure_ascii=False), flush=True)
     del model, optimizer
-    gc.collect()
-    if device == "cuda":
-        torch.cuda.empty_cache()
+    empty_device_cache(device)
 
 
 if __name__ == "__main__":

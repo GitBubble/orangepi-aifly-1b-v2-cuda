@@ -79,13 +79,18 @@ def completion_logprob(model, tok, prefix: str, cont: str, device: str) -> float
     return tot / max(cnt, 1)
 
 
-def eval_model(model_path: Path, device: str) -> Dict[str, Any]:
+def eval_model(model_path: Path, device: str, attn_impl: str = "auto") -> Dict[str, Any]:
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "train"))
+    from device_utils import empty_device_cache, resolve_attn_impl
+
     t0 = time.time()
+    attn = resolve_attn_impl(device, attn_impl)
     tok = AutoTokenizer.from_pretrained(str(model_path))
     model = AutoModelForCausalLM.from_pretrained(
         str(model_path),
         dtype=torch.bfloat16,
-        attn_implementation="sdpa" if device == "cuda" else "eager",
+        attn_implementation=attn,
     ).to(device)
     model.eval()
 
@@ -111,9 +116,7 @@ def eval_model(model_path: Path, device: str) -> Dict[str, Any]:
         })
 
     del model
-    gc.collect()
-    if device == "cuda":
-        torch.cuda.empty_cache()
+    empty_device_cache(device)
     return {
         "model": str(model_path),
         "passed": passed,
@@ -126,19 +129,25 @@ def eval_model(model_path: Path, device: str) -> Dict[str, Any]:
 
 
 def main() -> None:
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "train"))
+    from device_utils import resolve_device
+
     ap = argparse.ArgumentParser(description="30-Probe Zero-Shot Cloze Eval (Stock vs v2 CPT)")
     ap.add_argument("--stock-model", type=Path, required=True)
     ap.add_argument("--cpt-model", type=Path, required=True)
-    ap.add_argument("--out", type=Path, default=Path("/mnt/workspace/aifly_v2/logs/cpt_cloze_report.json"))
+    ap.add_argument("--device", default="auto", help="auto|cuda|mps|cpu")
+    ap.add_argument("--attn", default="auto", choices=["auto", "sdpa", "eager"])
+    ap.add_argument("--out", type=Path, default=Path("./work_aifly_v2/logs/cpt_cloze_report.json"))
     args = ap.parse_args()
 
-    device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
-    print(f"=== Evaluating Stock Base: {args.stock_model} ===", flush=True)
-    stock_res = eval_model(args.stock_model, device)
+    device = resolve_device(args.device)
+    print(f"=== Evaluating Stock Base: {args.stock_model} (device={device}) ===", flush=True)
+    stock_res = eval_model(args.stock_model, device, args.attn)
     print(f"  Stock Cloze: {stock_res['passed']}/{stock_res['total']} ({stock_res['accuracy']*100:.1f}%), mean_margin={stock_res['mean_margin']:+.3f}", flush=True)
 
-    print(f"=== Evaluating v2 CPT Model: {args.cpt_model} ===", flush=True)
-    cpt_res = eval_model(args.cpt_model, device)
+    print(f"=== Evaluating v2 CPT Model: {args.cpt_model} (device={device}) ===", flush=True)
+    cpt_res = eval_model(args.cpt_model, device, args.attn)
     print(f"  v2 CPT Cloze: {cpt_res['passed']}/{cpt_res['total']} ({cpt_res['accuracy']*100:.1f}%), mean_margin={cpt_res['mean_margin']:+.3f}", flush=True)
 
     report = {

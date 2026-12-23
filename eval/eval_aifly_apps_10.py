@@ -237,9 +237,11 @@ def check_disjoint(train_jsonl: Path) -> Dict[str, Any]:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Gate C: 10-Case Compiler-Verified AIfly-Code-App-10 + Identity Eval")
-    ap.add_argument("--model", type=Path, default=Path("/mnt/workspace/aifly_v2/checkpoints/orangepi_aifly_1b_v2_sft_bf16"))
+    ap.add_argument("--model", type=Path, default=Path("./work_aifly_v2/checkpoints/orangepi_aifly_1b_v2_sft_bf16"))
     ap.add_argument("--train-jsonl", type=Path, default=BUNDLE_ROOT / "data_v2/sft_v2_train.jsonl")
-    ap.add_argument("--out", type=Path, default=Path("/mnt/workspace/aifly_v2/logs/gate_c_apps_report.json"))
+    ap.add_argument("--device", default="auto", help="auto|cuda|mps|cpu")
+    ap.add_argument("--attn", default="auto", choices=["auto", "sdpa", "eager"])
+    ap.add_argument("--out", type=Path, default=Path("./work_aifly_v2/logs/gate_c_apps_report.json"))
     ap.add_argument("--check-disjoint-only", action="store_true")
     args = ap.parse_args()
 
@@ -249,14 +251,18 @@ def main() -> None:
         assert disjoint["overlap_cases"] == 0, f"Gate C overlap found: {disjoint}"
         return
 
+    sys.path.insert(0, str(BUNDLE_ROOT / "train"))
+    from device_utils import empty_device_cache, resolve_attn_impl, resolve_device
+
     t0 = time.time()
-    device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
-    print(f"\n=== Gate C Eval (AIfly-Code-App-10 + Identity): {args.model} on {device} ===", flush=True)
+    device = resolve_device(args.device)
+    attn_impl = resolve_attn_impl(device, args.attn)
+    print(f"\n=== Gate C Eval (AIfly-Code-App-10 + Identity): {args.model} on {device} (attn={attn_impl}) ===", flush=True)
     tok = AutoTokenizer.from_pretrained(str(args.model))
     model = AutoModelForCausalLM.from_pretrained(
         str(args.model),
         dtype=torch.bfloat16,
-        attn_implementation="sdpa" if device == "cuda" else "eager",
+        attn_implementation=attn_impl,
     ).to(device)
     model.eval()
 
@@ -319,9 +325,7 @@ def main() -> None:
         print(f"  [{c['id']:26s}] {'PASS' if passed else 'FAIL'} (syn={syntax_ok}, miss={len(missing)}, forb={len(forb_hits)})", flush=True)
 
     del model
-    gc.collect()
-    if device == "cuda":
-        torch.cuda.empty_cache()
+    empty_device_cache(device)
 
     passed_n = sum(1 for r in rows if r["passed"])
     summary = {

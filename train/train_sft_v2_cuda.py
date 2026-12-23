@@ -37,6 +37,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from wire_format import AIFLY_TOOLS as AIFLY_14_TOOLS, build_tool_definitions_block  # noqa: E402
 from aifly_15_tools import AIFLY_15_TOOLS  # noqa: E402
+from device_utils import (  # noqa: E402
+    configure_backend,
+    empty_device_cache,
+    get_hardware_summary,
+    get_mem_gb,
+    resolve_attn_impl,
+    resolve_device,
+    resolve_training_profile,
+    sync_device,
+)
 from lora_utils import (  # noqa: E402
     LoRALinear,
     inject_lora,
@@ -56,25 +66,37 @@ def fixed_chunk_ce_and_kl(
     tgt: torch.Tensor,
     ref_h: torch.Tensor | None = None,
     chunk_size: int = 512,
+    constant_shape_pad: bool = False,
 ) -> Tuple[torch.Tensor, torch.Tensor | None]:
     N = int(tgt.shape[0])
+    H = cur_h.shape[-1]
     dev = cur_h.device
     ce_sum = torch.zeros((), dtype=torch.float32, device=dev)
     kl_sum = torch.zeros((), dtype=torch.float32, device=dev) if ref_h is not None else None
 
     for start in range(0, N, chunk_size):
         end = min(start + chunk_size, N)
+        cnt = end - start
         h_in = cur_h[start:end]
         t_in = tgt[start:end]
+        padded = constant_shape_pad and cnt < chunk_size
+        if padded:
+            pad_n = chunk_size - cnt
+            h_in = torch.cat([h_in, torch.zeros((pad_n, H), dtype=h_in.dtype, device=dev)], dim=0)
+            t_in = torch.cat([t_in, torch.full((pad_n,), -100, dtype=t_in.dtype, device=dev)], dim=0)
         cur_logits = lm_head(h_in).float()
         ce_sum = ce_sum + F.cross_entropy(cur_logits, t_in, ignore_index=-100, reduction="sum")
         if ref_h is not None and kl_sum is not None:
             r_in = ref_h[start:end]
+            if padded:
+                r_in = torch.cat([r_in, torch.zeros((chunk_size - cnt, H), dtype=r_in.dtype, device=dev)], dim=0)
             with torch.no_grad():
                 ref_logits = lm_head(r_in).float()
                 ref_p = F.softmax(ref_logits, dim=-1)
             cur_logp = F.log_softmax(cur_logits, dim=-1)
             kl_per_tok = F.kl_div(cur_logp, ref_p, reduction="none").sum(dim=-1)
+            if padded:
+                kl_per_tok = kl_per_tok * (t_in != -100).float()
             kl_sum = kl_sum + kl_per_tok.sum()
 
     ce_mean = ce_sum / float(max(N, 1))
@@ -286,8 +308,7 @@ def eval_val_loss(model, val_items: List[Dict[str, Any]], pad_id: int, device: s
                 b_tok[bkt] = b_tok.get(bkt, 0) + nv
                 del h, ce
             del inp, mask, labels, sy, valid
-    if device == "cuda":
-        torch.cuda.empty_cache()
+    empty_device_cache(device)
     res = {"overall": round(tot_nll / max(tot_tok, 1), 4)}
     for bkt in sorted(b_nll):
         res[bkt] = round(b_nll[bkt] / max(b_tok[bkt], 1), 4)
@@ -296,7 +317,14 @@ def eval_val_loss(model, val_items: List[Dict[str, Any]], pad_id: int, device: s
 
 @torch.no_grad()
 def merge_and_verify_export(
-    base_dir: Path, lora_path: Path, out_dir: Path, report_path: Path, r: int, alpha: float, device: str
+    base_dir: Path,
+    lora_path: Path,
+    out_dir: Path,
+    report_path: Path,
+    r: int,
+    alpha: float,
+    device: str,
+    attn_impl: str = "sdpa",
 ) -> Dict[str, Any]:
     t0 = time.time()
     tok = AutoTokenizer.from_pretrained(str(base_dir))
@@ -323,8 +351,8 @@ def merge_and_verify_export(
     del m32, lb32, la32
     gc.collect()
 
-    # 2. BF16 GPU merge & clean HF safetensors export
-    m16 = AutoModelForCausalLM.from_pretrained(str(base_dir), dtype=torch.bfloat16, attn_implementation="sdpa").to(device)
+    # 2. BF16 accelerator merge & clean HF safetensors export
+    m16 = AutoModelForCausalLM.from_pretrained(str(base_dir), dtype=torch.bfloat16, attn_implementation=attn_impl).to(device)
     inject_lora(m16, r=r, alpha=alpha, dropout=0.05)
     load_lora_state_dict(m16, sd)
     m16.eval()
@@ -346,9 +374,7 @@ def merge_and_verify_export(
     m16.config.use_cache = True
     save_clean_hf_checkpoint(m16, tok, base_dir, out_dir)
     del m16
-    gc.collect()
-    if device == "cuda":
-        torch.cuda.empty_cache()
+    empty_device_cache(device)
 
     rep = {
         "base_model": str(base_dir),
@@ -368,15 +394,19 @@ def merge_and_verify_export(
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Stage-2 v2 KL-Anchored LoRA SFT + FP32-Verified Merge (24 GB CUDA)")
-    ap.add_argument("--base-dir", type=Path, default=Path("/mnt/workspace/aifly_v2/checkpoints/orangepi_aifly_1b_v2_cpt_bf16"))
+    ap = argparse.ArgumentParser(description="Stage-2 v2 KL-Anchored LoRA SFT + FP32-Verified Merge (CUDA / Apple Silicon MPS / CPU)")
+    ap.add_argument("--device", default="auto", help="auto|cuda|mps|cpu")
+    ap.add_argument("--attn", default="auto", choices=["auto", "sdpa", "eager"], help="Attention backend")
+    ap.add_argument("--profile", default="auto", choices=["auto", "cuda_24g", "cuda_high", "mps_high", "mps_24g", "cpu"])
+    ap.add_argument("--gc-threshold", type=int, default=0, help="Enable grad checkpointing for seq_len > threshold (0 = profile default)")
+    ap.add_argument("--base-dir", type=Path, default=Path("./work_aifly_v2/checkpoints/orangepi_aifly_1b_v2_cpt_bf16"))
     ap.add_argument("--train-jsonl", type=Path, required=True)
     ap.add_argument("--val-jsonl", type=Path, required=True)
-    ap.add_argument("--lora-out", type=Path, default=Path("/mnt/workspace/aifly_v2/checkpoints/stage2_v2_lora.pt"))
-    ap.add_argument("--resume-ckpt", type=Path, default=Path("/mnt/workspace/aifly_v2/checkpoints/sft_resume_state.pt"))
-    ap.add_argument("--merged-out", type=Path, default=Path("/mnt/workspace/aifly_v2/checkpoints/orangepi_aifly_1b_v2_sft_bf16"))
-    ap.add_argument("--metrics-out", type=Path, default=Path("/mnt/workspace/aifly_v2/logs/sft_v2_metrics.json"))
-    ap.add_argument("--merge-report-out", type=Path, default=Path("/mnt/workspace/aifly_v2/logs/sft_v2_merge_report.json"))
+    ap.add_argument("--lora-out", type=Path, default=Path("./work_aifly_v2/checkpoints/stage2_v2_lora.pt"))
+    ap.add_argument("--resume-ckpt", type=Path, default=Path("./work_aifly_v2/checkpoints/sft_resume_state.pt"))
+    ap.add_argument("--merged-out", type=Path, default=Path("./work_aifly_v2/checkpoints/orangepi_aifly_1b_v2_sft_bf16"))
+    ap.add_argument("--metrics-out", type=Path, default=Path("./work_aifly_v2/logs/sft_v2_metrics.json"))
+    ap.add_argument("--merge-report-out", type=Path, default=Path("./work_aifly_v2/logs/sft_v2_merge_report.json"))
     ap.add_argument("--epochs", type=int, default=2)
     ap.add_argument("--lora-r", type=int, default=64)
     ap.add_argument("--lora-alpha", type=float, default=128.0)
@@ -391,19 +421,22 @@ def main() -> None:
     ap.add_argument("--max-steps", type=int, default=0)
     args = ap.parse_args()
 
-    # 24 GB CUDA safe micro-batch map (with grad checkpointing on, ~10-14 GB peak VRAM)
-    bs_map = {512: 8, 1024: 4, 2048: 2, 3072: 2, 4608: 1, 6144: 1}
+    device = resolve_device(args.device)
+    configure_backend(device)
+    attn_impl = resolve_attn_impl(device, args.attn)
+    prof = resolve_training_profile(device, args.profile)
+    hw = get_hardware_summary(device)
+    bs_map = dict(prof["sft_bs_map"])
+    gc_threshold = args.gc_threshold if args.gc_threshold > 0 else int(prof["sft_gc_threshold"])
+    const_pad = bool(prof["constant_chunk_pad"])
 
-    device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
     rng = random.Random(args.seed)
     torch.manual_seed(args.seed)
-    if device == "cuda":
-        torch.backends.cuda.matmul.allow_tf32 = True
-        torch.backends.cudnn.allow_tf32 = True
 
     print(
-        f"=== Stage-2 v2 SFT (device={device}, PyTorch {torch.__version__}, epochs={args.epochs}, "
-        f"LoRA r={args.lora_r}/a={args.lora_alpha}, eff_batch={args.eff_batch}, "
+        f"=== Stage-2 v2 SFT (device={device} [{hw['name']}, {hw['mem_total_gb']} GB], "
+        f"profile={prof['name']}, attn={attn_impl}, gc_thr={gc_threshold}, PyTorch {torch.__version__}, "
+        f"epochs={args.epochs}, LoRA r={args.lora_r}/a={args.lora_alpha}, eff_batch={args.eff_batch}, "
         f"lr={args.peak_lr}->{args.min_lr}, lambda_kl={args.lambda_kl}) ===",
         flush=True,
     )
@@ -416,7 +449,7 @@ def main() -> None:
     model = AutoModelForCausalLM.from_pretrained(
         str(args.base_dir),
         dtype=torch.bfloat16,
-        attn_implementation="sdpa",
+        attn_implementation=attn_impl,
     ).to(device)
     model.config.use_cache = False
     inject_lora(model, r=args.lora_r, alpha=args.lora_alpha, dropout=0.05)
@@ -491,7 +524,7 @@ def main() -> None:
             continue
 
         weight_frac = B / float(args.eff_batch)
-        model.model.gradient_checkpointing = (int(inp.shape[1]) > 2048)
+        model.model.gradient_checkpointing = (int(inp.shape[1]) > gc_threshold)
         set_lora_enabled(model, True)
         h = model.model(input_ids=inp, attention_mask=mask, use_cache=False).last_hidden_state
         cur_h = h[:, :-1, :][valid]
@@ -506,7 +539,9 @@ def main() -> None:
                 set_lora_enabled(model, True)
                 del ref_full
 
-        ce_loss, kl_loss = fixed_chunk_ce_and_kl(model.lm_head, cur_h, tgt, ref_h, chunk_size=args.lm_head_chunk)
+        ce_loss, kl_loss = fixed_chunk_ce_and_kl(
+            model.lm_head, cur_h, tgt, ref_h, chunk_size=args.lm_head_chunk, constant_shape_pad=const_pad
+        )
         loss_mb = ce_loss + (args.lambda_kl * kl_loss if kl_loss is not None else 0.0)
         (loss_mb * weight_frac).backward()
 
@@ -540,9 +575,8 @@ def main() -> None:
             optimizer.zero_grad(set_to_none=True)
             opt_step += 1
 
-            if device == "cuda":
-                torch.cuda.synchronize()
-                peak_vram_gb = max(peak_vram_gb, torch.cuda.max_memory_allocated() / 1e9)
+            sync_device(device)
+            peak_vram_gb = max(peak_vram_gb, get_mem_gb(device))
 
             dt_s = time.time() - t_step
             tps = step_toks / max(dt_s, 1e-3)
@@ -590,18 +624,20 @@ def main() -> None:
     print(f"[Val Loss] {val_loss}", flush=True)
 
     del model, optimizer
-    gc.collect()
-    if device == "cuda":
-        torch.cuda.empty_cache()
+    empty_device_cache(device)
 
     merge_rep = merge_and_verify_export(
-        args.base_dir, args.lora_out, args.merged_out, args.merge_report_out, args.lora_r, args.lora_alpha, device
+        args.base_dir, args.lora_out, args.merged_out, args.merge_report_out, args.lora_r, args.lora_alpha, device, attn_impl=attn_impl
     )
     if args.resume_ckpt.is_file():
         args.resume_ckpt.unlink(missing_ok=True)
 
     metrics = {
         "stage": "Stage-2 v2 KL-Anchored LoRA SFT",
+        "device": device,
+        "hardware": hw,
+        "profile": prof["name"],
+        "attn_implementation": attn_impl,
         "base_model": str(args.base_dir),
         "train_convs": len(train_items),
         "epochs": args.epochs,
