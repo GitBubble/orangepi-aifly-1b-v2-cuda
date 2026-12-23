@@ -87,7 +87,7 @@ OpenBMB/MiniCPM5-1B ──→ train/train_cpt_v2_cuda.py (全参 BF16 CPT · 12,
 
 - [一键端到端入口 `run_modelscope.sh`](run_modelscope.sh) · [交互式 Notebook](OrangePi_AIfly_1B_v2_ModelScope.ipynb)
 - [Stage-1 CPT & Stage-2 KL-LoRA 训练源码](train/) · [三门禁自动化评估脚本](eval/)
-- 配套权重观测台：[minicpm-train-studio（168 层权重 X 光与 1080p60 物理出片）](https://gitcode.com/ArthurBetter/minicpm-train-studio)
+- 配套权重诊断台：[minicpm-train-studio（168 层权重谱分析与量化诊断台）](https://gitcode.com/ArthurBetter/minicpm-train-studio)
 
 <br>
 
