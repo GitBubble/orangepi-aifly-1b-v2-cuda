@@ -1,3 +1,5 @@
+> **仓库已合并归档**：本仓库全部双平台（CUDA / Apple MPS）训练脚本、三门禁评测与 168 层权重诊断台已合并至统一仓库 **[`ArthurBetter/minicpm-train-studio`](https://gitcode.com/ArthurBetter/minicpm-train-studio)**（GitHub 镜像：[`GitBubble/minicpm-train-studio`](https://github.com/GitBubble/minicpm-train-studio)）。后续维护请直接使用新仓库，本仓仅保留历史记录与 Release 数据包。
+
 <p align="center">
   <samp>CUDA &amp; Apple MPS  ──→  CPT (PPL 1.95)  ──→  KL-LoRA (cos 0.9996)  ──→  QAT-S8 (98.44%)</samp>
 </p>
