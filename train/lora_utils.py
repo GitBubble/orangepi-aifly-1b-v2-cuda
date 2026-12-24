@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
 Pure-PyTorch LoRA (r=64, alpha=128, dropout=0.05) on all 7 linear layers x 24 layers
 for MiniCPM5-1B (LlamaForCausalLM) on CUDA / MPS / CPU.

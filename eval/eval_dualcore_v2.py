@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
 Gate B (v2): Strictly Disjoint 12-Case Dual-Core NPU (v1.3.1) + `board_docs` Evaluation
 for OrangePi-AIfly-1B v2 (`eval/eval_dualcore_v2.py` -> `stage2_v2_dualcore_report.json`).

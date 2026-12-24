@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
 30 Zero-Shot Minimal-Pair Cloze Log-Likelihood Probes for Stage-1 CPT Verification.
 Measures whether Full-Parameter CPT internalized Hi3403V100 Dual-Core NPU facts

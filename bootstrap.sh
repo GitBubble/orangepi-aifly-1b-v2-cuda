@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # Fast HTTP-zipball bootstrap for OrangePi-AIfly-1B v2.1 (ModelScope 24 GB CUDA).
 # Avoids hanging git-clone-over-proxy; uses pure Python HTTP GET with strict 20s timeout
 # across live-verified CN mirrors, extracts in ~1s, and auto-resumes checkpoints in /mnt/workspace/aifly_v2/.

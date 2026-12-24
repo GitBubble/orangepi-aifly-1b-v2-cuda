@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
 Greedy BF16 MPS evaluator & strict scorer for OrangePi-AIfly-1B across all 4 held-out suites (97 cases):
   - AIfly-Chat-30

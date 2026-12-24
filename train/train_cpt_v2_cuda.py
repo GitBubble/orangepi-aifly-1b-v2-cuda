@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
 Stage-1 Full-Parameter BF16 Continual Pre-Training (CPT) for OrangePi-AIfly-1B v2
 on NVIDIA CUDA GPUs (24 GB+) AND Apple Silicon MPS (M-Series 24–128 GB unified RAM).

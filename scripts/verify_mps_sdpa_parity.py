@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
 Verify numerical parity, gradient parity, throughput, and MPS driver RAM for
 MiniCPM5-1B (LlamaForCausalLM: 16Q / 2KV GQA, head_dim=128, bfloat16) comparing:

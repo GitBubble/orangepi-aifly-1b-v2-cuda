@@ -51,7 +51,7 @@
 1. **同一套脚本，零代码改写**：用 `bash run_pipeline.sh --device auto`（或显式 `--device mps` / `--device cuda`）跑通数据拉取、CPT、Cloze、KL-LoRA 合并与 Gate A/B/C。
 2. **双桶混合损失**：1,987 条新能力样本（`kl_weight=0.0`）跳过教师前向自由吸收 `board_docs` 与 Hi3403 编程；8,379 条老能力样本叠加 `0.08 · D_KL` 锁住通用能力。
 3. **三套严格隔离门禁**：`Gate A`（97 题综合/长窗）、`Gate B`（12 题双核 + `board_docs`）、`Gate C`（10 题真 `clang`/`gcc -fsyntax-only` 编译器校验）。
-4. **洁净开源边界**：仓库仅含脚本、Apache-2.0 校验头文件与评测集，**零专有二进制（`.ko/.so/.om/.pdf`）与凭证**。
+4. **洁净开源边界**：仓库仅含脚本、Apache-2.0 校验头文件、40-Pin 硬件引脚表与评测集，**零专有二进制（`.ko/.so/.om/.pdf`）、零原厂手册正文与凭证**（手册全文可通过 `scripts/extract_user_manual_sections.py` 从官方 PDF 本地提取）。
 
 ## 快速开始（Apple Silicon MPS / NVIDIA CUDA 二选一）
 
@@ -105,5 +105,5 @@ OpenBMB/MiniCPM5-1B ──→ train/device_utils.py (CUDA / Apple MPS 自动分�
 </p>
 
 <p align="center">
-  <sub>Apache-2.0 / MIT License · 洁净开源双平台（CUDA / Apple MPS）训练脚本、校验头文件与三门禁评测集</sub>
+  <sub><a href="LICENSE">Apache-2.0</a> / <a href="LICENSES/MIT.txt">MIT License</a> · <a href="LICENSE-NOTICE.md">分域授权与边界说明</a> · 洁净开源双平台（CUDA / Apple MPS）训练脚本、校验头文件与三门禁评测集</sub>
 </p>

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
 v2.1 Generators for OrangePi-AIfly-1B (`AIFLY助手` Identity + Compiler-Verified
 Hi3403/AiFly Application Coding SFT Subset, `~80 + ~450` convs, `kl_weight=0.0`).

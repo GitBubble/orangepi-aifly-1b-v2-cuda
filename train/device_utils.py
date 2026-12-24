@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Unified CUDA / Apple Silicon MPS / CPU device, memory, attention & profile utilities.
 
 Shared by Stage-1 CPT, Stage-2 KL-Anchored LoRA SFT, and all 4 evaluation gates so the

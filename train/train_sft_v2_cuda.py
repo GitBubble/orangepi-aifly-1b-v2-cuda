@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
 Stage-2 KL-Anchored LoRA SFT + FP32-Verified Merge for OrangePi-AIfly-1B v2
 on a single 24 GB NVIDIA CUDA GPU (PyTorch >= 2.4, native SDPA).

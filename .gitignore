@@ -11,3 +11,5 @@ __pycache__/
 *.pyc
 eval/_syntax_tmp/
 .DS_Store
+# User-extracted local board manual index (not redistributed)
+data/aifly_user_manual_sections.json

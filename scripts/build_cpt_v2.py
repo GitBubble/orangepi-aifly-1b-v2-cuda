@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
 Build Clean v2 Continual Pre-Training (CPT) Corpus for OrangePi-AIfly-1B v2
 (`data_v2/cpt_v2_train.jsonl`, `data_v2/cpt_v2_val.jsonl`, `data_v2/cpt_v2_audit.json`).

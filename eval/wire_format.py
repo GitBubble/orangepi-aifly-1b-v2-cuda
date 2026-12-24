@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
 Exact MiniCPM5-1B wire format, 14 atomic OrangePi-AIfly-1B tools,
 XML+CDATA tool-call parser, and normalized 6-gram zero-leakage utilities.

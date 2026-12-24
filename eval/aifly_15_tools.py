@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
 Standalone 15-Tool Schema (14 OrangePi AIfly atomic tools + Tool #15 `board_docs`)
 and Zero-Hallucination `BoardManualIndex` for OrangePi-AIfly-1B v2 training & evaluation.
@@ -75,6 +76,7 @@ class BoardManualIndex:
                 here.parent / "data" / "aifly_user_manual_sections.json",
                 Path("/opt/orangepi-aifly-1b/data/aifly_user_manual_sections.json"),
                 here / "aifly_user_manual_sections.json",
+                here.parent / "data" / "aifly_pinout_40pin.json",
             ):
                 if cand.is_file():
                     json_path = str(cand)

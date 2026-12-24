@@ -1,0 +1,288 @@
+{
+  "schema": "orangepi-aifly-hi3403-40pin-factual-v1",
+  "board": "Orange Pi Ai Fly (HiSilicon Hi3403V100 / SS928V100)",
+  "note": "Factual 40-pin electrical/GPIO/mux pinout table only. Generate full local manual index via scripts/extract_user_manual_sections.py --pdf <official_manual.pdf>.",
+  "pinout_40pin": [
+    {
+      "pin": 1,
+      "name": "3.3V",
+      "linux_gpio": null,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 2,
+      "name": "5V",
+      "linux_gpio": null,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 3,
+      "name": "GPIO16_4",
+      "linux_gpio": 132,
+      "alt1": "I2C2_SDA",
+      "alt2": "SPI0_SDO"
+    },
+    {
+      "pin": 4,
+      "name": "5V",
+      "linux_gpio": null,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 5,
+      "name": "GPIO16_3",
+      "linux_gpio": 131,
+      "alt1": "I2C2_SCL",
+      "alt2": "SPI0_SCLK"
+    },
+    {
+      "pin": 6,
+      "name": "GND",
+      "linux_gpio": null,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 7,
+      "name": "GPIO0_4",
+      "linux_gpio": 4,
+      "alt1": "PWM0_OUT15_1N",
+      "alt2": null
+    },
+    {
+      "pin": 8,
+      "name": "GPIO6_1",
+      "linux_gpio": 49,
+      "alt1": "UART2_TXD",
+      "alt2": null
+    },
+    {
+      "pin": 9,
+      "name": "GND",
+      "linux_gpio": null,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 10,
+      "name": "GPIO6_0",
+      "linux_gpio": 48,
+      "alt1": "UART2_RXD",
+      "alt2": null
+    },
+    {
+      "pin": 11,
+      "name": "GPIO11_2",
+      "linux_gpio": 90,
+      "alt1": "UART4_RXD",
+      "alt2": null
+    },
+    {
+      "pin": 12,
+      "name": "GPIO10_4",
+      "linux_gpio": 84,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 13,
+      "name": "GPIO11_3",
+      "linux_gpio": 91,
+      "alt1": "UART4_TXD",
+      "alt2": null
+    },
+    {
+      "pin": 14,
+      "name": "GND",
+      "linux_gpio": null,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 15,
+      "name": "GPIO2_1",
+      "linux_gpio": 17,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 16,
+      "name": "GPIO2_2",
+      "linux_gpio": 18,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 17,
+      "name": "3.3V",
+      "linux_gpio": null,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 18,
+      "name": "GPIO10_5",
+      "linux_gpio": 85,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 19,
+      "name": "GPIO12_5",
+      "linux_gpio": 101,
+      "alt1": "SPI1_MOSI",
+      "alt2": "I2C5_SDA"
+    },
+    {
+      "pin": 20,
+      "name": "GND",
+      "linux_gpio": null,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 21,
+      "name": "GPIO12_4",
+      "linux_gpio": 100,
+      "alt1": "SPI1_MISO",
+      "alt2": "I2C4_SCL"
+    },
+    {
+      "pin": 22,
+      "name": "GPIO16_0",
+      "linux_gpio": 128,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 23,
+      "name": "GPIO12_6",
+      "linux_gpio": 102,
+      "alt1": "SPI1_SCLK",
+      "alt2": "I2C5_SCL"
+    },
+    {
+      "pin": 24,
+      "name": "GPIO12_3",
+      "linux_gpio": 99,
+      "alt1": "SPI1_CSN0",
+      "alt2": "I2C4_SDA"
+    },
+    {
+      "pin": 25,
+      "name": "GND",
+      "linux_gpio": null,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 26,
+      "name": "GPIO12_2",
+      "linux_gpio": 98,
+      "alt1": "SPI1_CSN1",
+      "alt2": null
+    },
+    {
+      "pin": 27,
+      "name": "GPIO16_6",
+      "linux_gpio": 134,
+      "alt1": "I2C3_SDA",
+      "alt2": "SPI0_CS"
+    },
+    {
+      "pin": 28,
+      "name": "GPIO16_5",
+      "linux_gpio": 133,
+      "alt1": "I2C3_SCL",
+      "alt2": "SPI0_SDI"
+    },
+    {
+      "pin": 29,
+      "name": "GPIO9_5",
+      "linux_gpio": 77,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 30,
+      "name": "GND",
+      "linux_gpio": null,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 31,
+      "name": "GPIO9_6",
+      "linux_gpio": 78,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 32,
+      "name": "GPIO1_7",
+      "linux_gpio": 15,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 33,
+      "name": "GPIO13_5",
+      "linux_gpio": 109,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 34,
+      "name": "GND",
+      "linux_gpio": null,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 35,
+      "name": "GPIO10_3",
+      "linux_gpio": 83,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 36,
+      "name": "GPIO2_0",
+      "linux_gpio": 16,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 37,
+      "name": "GPIO9_7",
+      "linux_gpio": 79,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 38,
+      "name": "GPIO10_1",
+      "linux_gpio": 81,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 39,
+      "name": "GND",
+      "linux_gpio": null,
+      "alt1": null,
+      "alt2": null
+    },
+    {
+      "pin": 40,
+      "name": "GPIO10_2",
+      "linux_gpio": 82,
+      "alt1": null,
+      "alt2": null
+    }
+  ],
+  "sections": []
+}

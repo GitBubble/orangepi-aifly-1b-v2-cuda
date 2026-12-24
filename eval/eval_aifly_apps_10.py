@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
 Gate C (v2.1): Strictly Disjoint 10-Case Compiler-Verified `AIfly-Code-App-10`
 + `AIFLY助手` Identity Evaluation (`eval/eval_aifly_apps_10.py` -> `gate_c_apps_report.json`).

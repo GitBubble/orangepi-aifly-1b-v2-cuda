@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """
 Build Clean v2 Balanced SFT Corpus (`data_v2/sft_v2_train.jsonl`, `sft_v2_val.jsonl`,
 `sft_v2_audit.json`, ~10,500-11,500 convs) for OrangePi-AIfly-1B v2.
